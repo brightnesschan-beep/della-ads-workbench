@@ -648,6 +648,18 @@ window.DellaApp = (() => {
       });
     });
 
+    // Support hash deep-link navigation within the same tab
+    window.addEventListener('hashchange', () => {
+      const h = parseHashParams(location.hash);
+      if (state.data) {
+        if (h.ws && WORKSPACES[h.ws] && (h.ws !== state.ws || (h.page && h.page !== state.page))) {
+          nav(h.ws, h.page || null);
+        }
+      } else if (h.k && /^[A-Za-z0-9_-]{43}$/.test(h.k)) {
+        unlockWithInput(location.hash, h.ws, h.page);
+      }
+    });
+
     // Auto-unlock from URL hash or sessionStorage
     const hp = parseHashParams(location.hash);
     if (hp.k && /^[A-Za-z0-9_-]{43}$/.test(hp.k)) {
