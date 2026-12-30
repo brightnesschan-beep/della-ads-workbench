@@ -350,8 +350,8 @@ window.DellaCharts = (() => {
         },
       },
       grid: { top: 14, left: 82, right: 16, bottom: 38 },
-      xAxis: { type: 'category', data: xLabels, axisLabel: { interval: 0, color: t.ink2, fontSize: 11 }, splitArea: { show: true } },
-      yAxis: { type: 'category', data: yLabels, axisLabel: { interval: 0, color: t.ink2, fontSize: 11 }, splitArea: { show: true } },
+      xAxis: { type: 'category', data: xLabels, axisTick: { show: false }, axisLine: { lineStyle: { color: t.border } }, axisLabel: { interval: 0, color: t.ink2, fontSize: 11 }, splitArea: { show: true } },
+      yAxis: { type: 'category', data: yLabels, axisTick: { show: false }, axisLine: { lineStyle: { color: t.border } }, axisLabel: { interval: 0, color: t.ink2, fontSize: 11 }, splitArea: { show: true } },
       visualMap: {
         dimension: 2,
         min: 0, max: maxV, show: false,

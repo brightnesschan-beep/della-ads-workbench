@@ -62,6 +62,7 @@ window.DellaGoogleWb = (() => {
 
     root.innerHTML = `
       <div class="stack">
+        ${window.DellaActionCenter ? DellaActionCenter.renderRoleBanner('Google', state) : ''}
         ${A.renderDecisionStrip([
           {
             q: '1. 哪些 Google 广告赚钱？',

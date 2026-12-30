@@ -4,32 +4,52 @@
    ========================================================================== */
 window.DellaMetaWb = (() => {
   const TAG_DIMS = [
-    { key: 'format', label: '素材形式', options: ['UGC', '产品演示', '静态图片', '轮播/目录多图', '目录动态图'] },
-    { key: 'selling_point', label: '核心卖点', options: ['节能', '制冷', '制热', '静音', '安装', '促销权益'] },
+    { key: 'format', label: '素材形式', options: ['UGC', '产品演示', '视频', '静态图片', '轮播/目录多图', '目录动态图'] },
+    { key: 'selling_point', label: '核心卖点', options: ['节能', '制冷', '制热', '静音', '安装', '性价比', '促销权益'] },
     { key: 'scene', label: '使用场景', options: ['Bedroom', 'Garage', 'Living Room', 'Whole Home', 'Pool'] },
     { key: 'structure', label: '内容结构', options: ['痛点切入', '效果对比', '用户证言', '产品卖点直给', '促销权益直给'] },
     { key: 'video_length', label: '视频长度', options: ['15秒', '30秒', '60秒', '60秒+', '静态/图文'] },
     { key: 'user_type', label: '用户类型', options: ['家庭用户', 'DIY用户', '房屋业主', '再营销潜客'] },
   ];
 
+  const PRODUCT_OPTIONS = [
+    'Mini Split 主力系列',
+    '9K BTU Mini Split',
+    '12K BTU Mini Split',
+    '18K BTU Mini Split',
+    '24K BTU Mini Split',
+    '36K BTU 大匹数单联机',
+    'Multi-Zone 多联机',
+    'Optima Series 变频空调',
+    'Vita Series 变频空调',
+    'Hero / Arva 系列空调',
+    'Heat Pump 冷暖热泵空调',
+    'Pool Heater 泳池热泵',
+    'Window / Portable 窗机移动',
+    '全系列 Mini Split 目录',
+  ];
+
   let ui = {
     acc: 'ALL',
     campLevel: 'campaign',
     campQ: '',
-    assetView: 'grid',
+    assetView: 'db',
     assetQ: '',
+    assetProduct: 'ALL',
     assetFormat: 'ALL',
     assetSp: 'ALL',
     assetScene: 'ALL',
-    assetSort: 'dec_spend',
+    assetLife: 'ALL',
+    assetSort: 'tot_spend',
     sellDim: 'selling_point',
+    seoTab: 'gaps',
     selectedVidIdx: 0,
     selectedFatigueIdx: 0,
   };
 
   function filterByAcc(arr) {
     if (ui.acc === 'ALL') return arr;
-    return arr.filter(x => x.account_key === ui.acc || x.account_label === ui.acc);
+    return arr.filter(x => x.account_key === ui.acc || x.account_label === ui.acc || x.is_manual);
   }
 
   function renderAccToolbar(state) {
@@ -78,12 +98,13 @@ window.DellaMetaWb = (() => {
     const fbTotOrders = alignFb.reduce((s, c) => s + (c.orders || 0), 0);
     const fbNcac = fbNewOrders > 0 ? cur.m_sp / fbNewOrders : null;
 
-    const topCreatives = filterByAcc(M.creatives).filter(c => c.dec_spend >= 200).sort((a, b) => (b.dec_roas || 0) - (a.dec_roas || 0));
+    const topCreatives = filterByAcc(A.getAllCreatives()).filter(c => c.dec_spend >= 200).sort((a, b) => (b.dec_roas || 0) - (a.dec_roas || 0));
     const fatigueSevere = filterByAcc(M.fatigue).filter(f => f.fatigue === '严重疲劳');
     const healthyScales = (M.scaling || []).filter(s => s.verdict === '健康放量');
 
     root.innerHTML = `
       <div class="stack">
+        ${window.DellaActionCenter ? DellaActionCenter.renderRoleBanner('Meta', state) : ''}
         ${A.renderDecisionStrip([
           {
             q: '1. 哪些 Meta 广告赚钱？',
@@ -309,61 +330,198 @@ window.DellaMetaWb = (() => {
     }));
   }
 
-  /* ---------- 03. 素材资产库（真实图片/视频预览 + 6 维度标签筛选与编辑！） ---------- */
+  /* ---------- CSV Line Parser Helper (Supports Quoted Fields) ---------- */
+  function parseCsvText(text) {
+    const clean = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const lines = clean.split('\n').filter(l => l.trim().length > 0);
+    if (lines.length < 2) return [];
+    const splitRow = line => {
+      const out = [];
+      let cur = '', inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+          else inQ = !inQ;
+        } else if (ch === ',' && !inQ) {
+          out.push(cur.trim());
+          cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      out.push(cur.trim());
+      return out;
+    };
+    const headers = splitRow(lines[0]);
+    return lines.slice(1).map(l => {
+      const cols = splitRow(l);
+      const obj = {};
+      headers.forEach((h, idx) => { obj[h] = cols[idx] ?? ''; });
+      return obj;
+    });
+  }
+
+  /* ---------- 03. 素材资产数据库（可维护表 + 画廊预览 + CSV 双向同步 + 生命周期） ---------- */
   function renderAssetLibrary(root, state) {
     const A = DellaApp;
-    const all = filterByAcc(state.data.meta.creatives || []);
+    const all = filterByAcc(A.getAllCreatives());
+    const products = Array.from(new Set(all.map(c => c.product || 'Mini Split 主力系列'))).sort();
+    const lifeStages = ['长青主力', '黄金放量期', '成熟观察期', '疲劳衰退期', '初期测试', '测试淘汰'];
+
     const list = all.filter(c => {
       const t = A.getEffectiveTags(c);
+      if (ui.assetProduct !== 'ALL' && (c.product || '') !== ui.assetProduct) return false;
       if (ui.assetFormat !== 'ALL' && t.format !== ui.assetFormat) return false;
       if (ui.assetSp !== 'ALL' && t.selling_point !== ui.assetSp) return false;
       if (ui.assetScene !== 'ALL' && t.scene !== ui.assetScene) return false;
-      if (ui.assetQ && !(c.ad_name + ' ' + c.campaign_name + ' ' + c.primary_text + ' ' + Object.values(t).join(' ')).toLowerCase().includes(ui.assetQ.toLowerCase())) return false;
+      if (ui.assetLife !== 'ALL' && (c.lifecycle_stage || '') !== ui.assetLife) return false;
+      if (ui.assetQ) {
+        const hay = `${c.asset_code || ''} ${c.ad_id} ${c.product || ''} ${c.ad_name} ${c.campaign_name} ${c.primary_text || ''} ${c.notes || ''} ${Object.values(t).join(' ')}`.toLowerCase();
+        if (!hay.includes(ui.assetQ.toLowerCase())) return false;
+      }
       return true;
-    }).sort((a, b) => (b[ui.assetSort] || 0) - (a[ui.assetSort] || 0));
+    }).sort((a, b) => {
+      const k = ui.assetSort;
+      if (k === 'dec_cpa') {
+        const av = a.dec_cpa ?? 1e9, bv = b.dec_cpa ?? 1e9;
+        return av - bv;
+      }
+      return (b[k] || 0) - (a[k] || 0);
+    });
+
+    // Live Creative Database KPI summary
+    const totSpend = list.reduce((s, c) => s + (c.tot_spend || c.dec_spend || 0), 0);
+    const avgLife = list.length ? list.reduce((s, c) => s + (c.active_days || 0), 0) / list.length : 0;
+    const evergreenCnt = list.filter(c => (c.active_days || 0) >= 21).length;
+    const manualCnt = list.filter(c => c.is_manual).length;
 
     root.innerHTML = `
       <div class="stack">
+        <!-- Creative DB Summary KPIs -->
+        <div class="grid-4">
+          <div class="kpi-card">
+            <div class="kpi-label"><span>入库素材总数</span><span class="pill pill-info">${manualCnt ? `含自建 ${manualCnt}` : '全量同步'}</span></div>
+            <div class="kpi-val">${list.length} <span class="muted" style="font-size:13px;font-weight:500">/ ${all.length} 条</span></div>
+            <div class="kpi-sub">每条均含固定短码 ID · 支持 CSV 双向维护</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label"><span>筛选素材累计花费</span></div>
+            <div class="kpi-val">${A.fmtUsd(totSpend)}</div>
+            <div class="kpi-sub">11–12 月累计实投沉淀数据</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label"><span>平均投放生命周期</span><span class="pill pill-pos">长青 ≥21天: ${evergreenCnt}条</span></div>
+            <div class="kpi-val">${avgLife.toFixed(1)} 天</div>
+            <div class="kpi-sub">追踪从首投至衰退的真实存活周期</div>
+          </div>
+          <div class="kpi-card" style="cursor:pointer;border-color:var(--brand)" onclick="DellaApp.nav('meta','m_selling')">
+            <div class="kpi-label"><span>素材沉淀 → 站内反哺</span><span class="pill pill-pos">查看洞察 →</span></div>
+            <div class="kpi-val" style="font-size:16px;color:var(--brand)">反哺 PDP 商品页 & SEO</div>
+            <div class="kpi-sub">自动将高 ROAS 卖点/形式映射至详情页与自然词</div>
+          </div>
+        </div>
+
         <div class="panel">
           <div class="panel-head">
             <div>
-              <h2 class="panel-title">DELLA Meta 素材资产库（${list.length} / ${all.length} 条 · 100% 永久实图/视频封面直连预览）</h2>
-              <div class="panel-sub">每条素材自动提取 6 维度内容标签；点击任意卡片可看高清原图、完整广告文案、并手动校准标签沉淀资产</div>
+              <h2 class="panel-title">DELLA Meta 素材资产数据库（可维护 · 点击行预览原图并编辑商品/卖点/备注）</h2>
+              <div class="panel-sub">标准字段：素材ID · 商品 · 卖点 · 形式 · 花费 · CTR · CPA · ROAS · 生命周期（修改后即时重算卖点交叉矩阵与 PDP/SEO 建议）</div>
             </div>
             <div class="panel-tools">
               ${renderAccToolbar(state)}
               <div class="seg-tabs">
-                <button class="seg-tab ${ui.assetView === 'grid' ? 'active' : ''}" data-aview="grid">画廊卡片</button>
-                <button class="seg-tab ${ui.assetView === 'table' ? 'active' : ''}" data-aview="table">明细表格</button>
+                <button class="seg-tab ${ui.assetView === 'db' ? 'active' : ''}" data-aview="db">素材数据库表</button>
+                <button class="seg-tab ${ui.assetView === 'grid' ? 'active' : ''}" data-aview="grid">画廊卡片预览</button>
               </div>
-              <button id="btnExportTagsCsv" class="btn btn-sm">导出素材标签库 CSV</button>
+              <button id="btnAddCreative" class="btn btn-sm btn-primary">+ 新增素材记录</button>
+              <button id="btnImportTagsCsv" class="btn btn-sm" title="上传修改后的 CSV 批量更新商品与标签">导入 CSV</button>
+              <button id="btnExportTagsCsv" class="btn btn-sm">导出 CSV</button>
+              <input id="csvImportInput" type="file" accept=".csv,text/csv" style="display:none" />
             </div>
           </div>
 
           <div class="panel-body">
             <div class="filter-bar">
-              <input id="mAssetQ" class="input input-xs" style="width:200px" placeholder="搜索广告名、文案或卖点..." value="${A.esc(ui.assetQ)}" />
-              <select id="mAssetFmt" class="input input-xs">
-                <option value="ALL">全部素材形式</option>
-                ${TAG_DIMS[0].options.map(o => `<option value="${o}" ${ui.assetFormat === o ? 'selected' : ''}>${o}</option>`).join('')}
+              <input id="mAssetQ" class="input input-xs" style="width:185px" placeholder="搜索 ID、商品、文案或备注..." value="${A.esc(ui.assetQ)}" />
+              <select id="mAssetProd" class="input input-xs">
+                <option value="ALL">全部商品</option>
+                ${products.map(p => `<option value="${A.esc(p)}" ${ui.assetProduct === p ? 'selected' : ''}>${A.esc(p)}</option>`).join('')}
               </select>
               <select id="mAssetSp" class="input input-xs">
-                <option value="ALL">全部核心卖点</option>
+                <option value="ALL">全部卖点</option>
                 ${TAG_DIMS[1].options.map(o => `<option value="${o}" ${ui.assetSp === o ? 'selected' : ''}>${o}</option>`).join('')}
               </select>
+              <select id="mAssetFmt" class="input input-xs">
+                <option value="ALL">全部形式</option>
+                ${TAG_DIMS[0].options.map(o => `<option value="${o}" ${ui.assetFormat === o ? 'selected' : ''}>${o}</option>`).join('')}
+              </select>
               <select id="mAssetSc" class="input input-xs">
-                <option value="ALL">全部使用场景</option>
+                <option value="ALL">全部场景</option>
                 ${TAG_DIMS[2].options.map(o => `<option value="${o}" ${ui.assetScene === o ? 'selected' : ''}>${o}</option>`).join('')}
               </select>
+              <select id="mAssetLife" class="input input-xs">
+                <option value="ALL">全部生命周期</option>
+                ${lifeStages.map(o => `<option value="${o}" ${ui.assetLife === o ? 'selected' : ''}>${o}</option>`).join('')}
+              </select>
               <select id="mAssetSort" class="input input-xs">
+                <option value="tot_spend" ${ui.assetSort === 'tot_spend' ? 'selected' : ''}>按累计花费降序</option>
                 <option value="dec_spend" ${ui.assetSort === 'dec_spend' ? 'selected' : ''}>按12月花费降序</option>
-                <option value="tot_spend" ${ui.assetSort === 'tot_spend' ? 'selected' : ''}>按11-12月累计花费</option>
-                <option value="dec_roas" ${ui.assetSort === 'dec_roas' ? 'selected' : ''}>按12月ROAS降序</option>
+                <option value="tot_roas" ${ui.assetSort === 'tot_roas' ? 'selected' : ''}>按累计ROAS降序</option>
                 <option value="dec_ctr" ${ui.assetSort === 'dec_ctr' ? 'selected' : ''}>按CTR降序</option>
+                <option value="dec_cpa" ${ui.assetSort === 'dec_cpa' ? 'selected' : ''}>按CPA升序</option>
+                <option value="active_days" ${ui.assetSort === 'active_days' ? 'selected' : ''}>按生命周期天数降序</option>
               </select>
             </div>
 
-            ${ui.assetView === 'grid' ? `
+            ${ui.assetView === 'db' ? `
+              <div class="table-wrap">
+                <table class="dt">
+                  <thead>
+                    <tr>
+                      <th style="width:82px">素材ID</th>
+                      <th style="width:52px">画面</th>
+                      <th>商品 / 广告名称</th>
+                      <th>核心卖点</th>
+                      <th>形式 / 场景</th>
+                      <th class="num">花费</th>
+                      <th class="num">CTR</th>
+                      <th class="num">CPA</th>
+                      <th class="num">ROAS</th>
+                      <th class="num">生命周期</th>
+                      <th>状态 / 操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${list.map(c => {
+                      const t = A.getEffectiveTags(c);
+                      const spend = c.tot_spend || c.dec_spend || 0;
+                      const roas = c.tot_roas != null ? c.tot_roas : c.dec_roas;
+                      const cpa = c.tot_cpa != null ? c.tot_cpa : c.dec_cpa;
+                      const ctr = c.tot_ctr != null ? c.tot_ctr : c.dec_ctr;
+                      const lCls = c.lifecycle_stage === '长青主力' ? 'pill-pos' : c.lifecycle_stage === '疲劳衰退期' || c.lifecycle_stage === '测试淘汰' ? 'pill-neg' : 'pill-info';
+                      return `<tr class="clickable" data-open-ad="${A.esc(c.ad_id)}">
+                        <td class="mono"><strong>${A.esc(c.asset_code || c.ad_id.slice(-6))}</strong>${c.is_manual ? '<div><span class="pill pill-info" style="font-size:9.5px;padding:0 4px">自建</span></div>' : ''}</td>
+                        <td>${c.preview_url ? `<img class="mini-thumb" src="${A.esc(c.preview_url)}" alt="" loading="lazy" />` : `<div class="mini-thumb" style="display:grid;place-items:center;font-size:10px;color:var(--ink-3)">无图</div>`}</td>
+                        <td style="max-width:230px">
+                          <strong>${A.esc(c.product || 'Mini Split 主力系列')}</strong>
+                          <div class="muted trunc" style="font-size:10.5px" title="${A.esc(c.ad_name)}">${A.esc(c.ad_name)}</div>
+                          ${c.notes ? `<div style="font-size:10.5px;color:var(--brand)">备注：${A.esc(c.notes)}</div>` : ''}
+                        </td>
+                        <td><span class="tag-chip accent">${A.esc(t.selling_point)}</span><div class="muted" style="font-size:10px;margin-top:2px">${A.esc(t.structure)}</div></td>
+                        <td><span class="tag-chip">${A.esc(t.format)}</span> <span class="tag-chip">${A.esc(t.scene)}</span></td>
+                        <td class="num"><strong>${A.fmtUsd(spend)}</strong><div class="muted" style="font-size:10px">12月 ${A.fmtUsd(c.dec_spend)}</div></td>
+                        <td class="num">${A.fmtPct(ctr, 2)}</td>
+                        <td class="num">${cpa != null ? A.fmtUsd(cpa) : '—'}</td>
+                        <td class="num ${(roas || 0) >= state.cfg.metaTargetRoas ? 'pos' : (roas || 0) < 2 && spend > 200 ? 'neg' : ''}"><strong>${A.fmtRoas(roas)}</strong></td>
+                        <td class="num"><strong>${c.active_days || 0}天</strong><div><span class="pill ${lCls}" style="font-size:10px;padding:0 6px">${A.esc(c.lifecycle_stage || '活跃')}</span></div></td>
+                        <td><button class="btn btn-xs" type="button">编辑打标</button></td>
+                      </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            ` : `
               <div class="creative-grid">
                 ${list.slice(0, 48).map((c, idx) => {
                   const t = A.getEffectiveTags(c);
@@ -373,58 +531,35 @@ window.DellaMetaWb = (() => {
                       ${c.preview_url
                         ? `<img src="${A.esc(c.preview_url)}" alt="${A.esc(c.ad_name)}" loading="${idx < 9 ? 'eager' : 'lazy'}" onerror="this.style.display='none';this.nextElementSibling.style.display='block'" /><div class="creative-thumb-fallback" style="display:none">预览图加载失败</div>`
                         : `<div class="creative-thumb-fallback">暂无预览图</div>`}
-                      <span class="creative-type-badge">${isVid ? '▶ VIDEO' : A.esc(c.media_type)}</span>
+                      <span class="creative-type-badge">${A.esc(c.asset_code || '')} · ${isVid ? '▶ VIDEO' : A.esc(c.media_type)}</span>
                       <span class="creative-status-badge ${c.status === 'ACTIVE' ? 'ACTIVE' : 'PAUSED'}">${c.status === 'ACTIVE' ? '投放中' : '已暂停'}</span>
                       ${c.dur_sec ? `<span class="creative-dur-badge">${Math.round(c.dur_sec)}s</span>` : ''}
                     </div>
                     <div class="creative-body">
+                      <div style="font-size:11px;font-weight:700;color:var(--brand)">${A.esc(c.product || 'Mini Split 主力系列')}</div>
                       <div class="creative-name" title="${A.esc(c.ad_name)}">${A.esc(c.ad_name)}</div>
                       <div class="creative-kpis">
-                        <div><div class="ck-lbl">12月花费</div><div class="ck-val">${A.fmtUsd(c.dec_spend)}</div></div>
-                        <div><div class="ck-lbl">ROAS</div><div class="ck-val ${c.dec_roas >= state.cfg.metaTargetRoas ? 'pos' : ''}">${A.fmtRoas(c.dec_roas)}</div></div>
-                        <div><div class="ck-lbl">CTR</div><div class="ck-val">${A.fmtPct(c.dec_ctr, 2)}</div></div>
-                        <div><div class="ck-lbl">频次</div><div class="ck-val ${(c.frequency || 0) >= 2.5 ? 'neg' : ''}">${c.frequency != null ? c.frequency.toFixed(1) : '—'}</div></div>
+                        <div><div class="ck-lbl">累计花费</div><div class="ck-val">${A.fmtUsd(c.tot_spend || c.dec_spend)}</div></div>
+                        <div><div class="ck-lbl">ROAS</div><div class="ck-val ${(c.tot_roas ?? c.dec_roas) >= state.cfg.metaTargetRoas ? 'pos' : ''}">${A.fmtRoas(c.tot_roas ?? c.dec_roas)}</div></div>
+                        <div><div class="ck-lbl">CTR</div><div class="ck-val">${A.fmtPct(c.tot_ctr ?? c.dec_ctr, 2)}</div></div>
+                        <div><div class="ck-lbl">生命周期</div><div class="ck-val">${c.active_days || 0}天</div></div>
                       </div>
                       <div class="tag-chips">
                         <span class="tag-chip accent">${A.esc(t.format)}</span>
                         <span class="tag-chip accent">${A.esc(t.selling_point)}</span>
                         <span class="tag-chip">${A.esc(t.scene)}</span>
                         <span class="tag-chip">${A.esc(t.structure)}</span>
-                        <span class="tag-chip">${A.esc(t.video_length)}</span>
                         <span class="tag-chip">${A.esc(t.user_type)}</span>
                       </div>
                       <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--ink-3);margin-top:auto">
-                        <span>活跃 ${c.active_days} 天 · 累计 ${A.fmtUsd(c.tot_spend)}</span>
-                        <span style="color:var(--brand);font-weight:600">预览/打标 →</span>
+                        <span>CPA ${c.tot_cpa != null ? A.fmtUsd(c.tot_cpa) : (c.dec_cpa != null ? A.fmtUsd(c.dec_cpa) : '—')} · ${A.esc(c.lifecycle_stage || '')}</span>
+                        <span style="color:var(--brand);font-weight:600">预览/编辑 →</span>
                       </div>
                     </div>
                   </article>`;
                 }).join('')}
               </div>
-              ${list.length > 48 ? `<div class="muted" style="text-align:center;margin-top:12px">当前展示前 48 条高消耗素材，可切换「明细表格」或使用筛选条件查看全部 ${list.length} 条。</div>` : ''}
-            ` : `
-              <div class="table-wrap">
-                <table class="dt">
-                  <thead><tr><th>预览</th><th>素材名称</th><th>6 维度标签</th><th class="num">活跃天数</th><th class="num">12月花费</th><th class="num">11-12月累计</th><th class="num">ROAS</th><th class="num">CPA</th><th class="num">CTR</th><th class="num">3s留存</th></tr></thead>
-                  <tbody>
-                    ${list.map(c => {
-                      const t = A.getEffectiveTags(c);
-                      return `<tr class="clickable" data-open-ad="${A.esc(c.ad_id)}">
-                        <td><img class="mini-thumb" src="${A.esc(c.preview_url)}" alt="" loading="lazy" /></td>
-                        <td style="max-width:220px"><strong class="trunc" style="display:block">${A.esc(c.ad_name)}</strong><div class="muted" style="font-size:10.5px">${A.esc(c.account_label)} · ${A.esc(c.media_type)}</div></td>
-                        <td style="max-width:280px"><div class="tag-chips">${Object.values(t).map(v => `<span class="tag-chip">${A.esc(v)}</span>`).join('')}</div></td>
-                        <td class="num">${c.active_days}d</td>
-                        <td class="num"><strong>${A.fmtUsd(c.dec_spend)}</strong></td>
-                        <td class="num">${A.fmtUsd(c.tot_spend)}</td>
-                        <td class="num"><strong>${A.fmtRoas(c.dec_roas)}</strong></td>
-                        <td class="num">${c.dec_cpa != null ? A.fmtUsd(c.dec_cpa) : '—'}</td>
-                        <td class="num">${A.fmtPct(c.dec_ctr, 2)}</td>
-                        <td class="num">${c.hook_3s != null ? A.fmtPct(c.hook_3s, 1) : '—'}</td>
-                      </tr>`;
-                    }).join('')}
-                  </tbody>
-                </table>
-              </div>
+              ${list.length > 48 ? `<div class="muted" style="text-align:center;margin-top:12px">画廊展示前 48 条，可切换「素材数据库表」查看全部 ${list.length} 条。</div>` : ''}
             `}
           </div>
         </div>
@@ -434,67 +569,236 @@ window.DellaMetaWb = (() => {
     bindAccToolbar(root, state);
     root.querySelectorAll('[data-aview]').forEach(b => b.addEventListener('click', () => { ui.assetView = b.dataset.aview; renderAssetLibrary(root, state); }));
     root.querySelector('#mAssetQ')?.addEventListener('input', e => { ui.assetQ = e.target.value; renderAssetLibrary(root, state); });
+    root.querySelector('#mAssetProd')?.addEventListener('change', e => { ui.assetProduct = e.target.value; renderAssetLibrary(root, state); });
     root.querySelector('#mAssetFmt')?.addEventListener('change', e => { ui.assetFormat = e.target.value; renderAssetLibrary(root, state); });
     root.querySelector('#mAssetSp')?.addEventListener('change', e => { ui.assetSp = e.target.value; renderAssetLibrary(root, state); });
     root.querySelector('#mAssetSc')?.addEventListener('change', e => { ui.assetScene = e.target.value; renderAssetLibrary(root, state); });
+    root.querySelector('#mAssetLife')?.addEventListener('change', e => { ui.assetLife = e.target.value; renderAssetLibrary(root, state); });
     root.querySelector('#mAssetSort')?.addEventListener('change', e => { ui.assetSort = e.target.value; renderAssetLibrary(root, state); });
     root.querySelectorAll('[data-open-ad]').forEach(el => el.addEventListener('click', () => {
-      const cr = state.data.meta.creatives.find(x => x.ad_id === el.dataset.openAd);
+      const cr = A.getAllCreatives().find(x => x.ad_id === el.dataset.openAd);
       if (cr) openCreativeModal(cr, state, () => renderAssetLibrary(root, state));
     }));
+    root.querySelector('#btnAddCreative')?.addEventListener('click', () => {
+      openAddCreativeModal(state, () => renderAssetLibrary(root, state));
+    });
+
+    // Export Structured Creative Database CSV
     root.querySelector('#btnExportTagsCsv')?.addEventListener('click', () => {
-      const header = ['ad_id', 'account', 'ad_name', 'media_type', 'format', 'selling_point', 'scene', 'structure', 'video_length', 'user_type', 'dec_spend', 'tot_spend', 'dec_roas', 'dec_cpa', 'dec_ctr', 'frequency', 'preview_url'];
+      const header = ['素材ID', 'Meta_Ad_ID', '商品', '卖点', '形式', '场景', '内容结构', '视频长度', '用户类型', '累计花费', 'CTR(%)', 'CPA($)', 'ROAS', '生命周期(天)', '生命周期阶段', '广告名称', '投手备注'];
       const rows = list.map(c => {
         const t = A.getEffectiveTags(c);
-        return [c.ad_id, c.account_label, c.ad_name, c.media_type, t.format, t.selling_point, t.scene, t.structure, t.video_length, t.user_type, c.dec_spend, c.tot_spend, c.dec_roas, c.dec_cpa ?? '', c.dec_ctr, c.frequency ?? '', c.preview_url]
-          .map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
+        return [
+          c.asset_code || '', c.ad_id, c.product || '', t.selling_point, t.format, t.scene,
+          t.structure, t.video_length, t.user_type,
+          c.tot_spend ?? c.dec_spend ?? 0, c.tot_ctr ?? c.dec_ctr ?? 0,
+          c.tot_cpa ?? c.dec_cpa ?? '', c.tot_roas ?? c.dec_roas ?? 0,
+          c.active_days || 0, c.lifecycle_stage || '', c.ad_name || '', c.notes || '',
+        ].map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',');
       });
       const blob = new Blob(['\uFEFF' + [header.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `DELLA_Meta_Creative_Assets_Tags_${state.dateEnd}.csv`;
+      a.download = `DELLA_Meta_Creative_Database_${state.dateEnd}.csv`;
       a.click();
       URL.revokeObjectURL(a.href);
-      A.toast('已导出 6 维度素材资产标签表 CSV');
+      A.toast('已导出标准素材资产数据库 CSV（可直接用 Excel/飞书表格维护后回导）');
+    });
+
+    // Import CSV to bulk-update tags / product / notes
+    const fileInp = root.querySelector('#csvImportInput');
+    root.querySelector('#btnImportTagsCsv')?.addEventListener('click', () => fileInp?.click());
+    fileInp?.addEventListener('change', e => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const parsed = parseCsvText(String(reader.result || ''));
+        const byCode = {};
+        const byId = {};
+        for (const c of A.getAllCreatives()) {
+          if (c.asset_code) byCode[c.asset_code.toUpperCase()] = c.ad_id;
+          byId[c.ad_id] = c.ad_id;
+        }
+        const updates = [];
+        for (const r of parsed) {
+          const adId = byId[r.Meta_Ad_ID || r.ad_id || ''] || byCode[String(r['素材ID'] || r.asset_code || '').toUpperCase()];
+          if (!adId) continue;
+          const patch = {};
+          if (r['商品'] || r.product) patch.product = r['商品'] || r.product;
+          if (r['卖点'] || r.selling_point) patch.selling_point = r['卖点'] || r.selling_point;
+          if (r['形式'] || r.format) patch.format = r['形式'] || r.format;
+          if (r['场景'] || r.scene) patch.scene = r['场景'] || r.scene;
+          if (r['内容结构'] || r.structure) patch.structure = r['内容结构'] || r.structure;
+          if (r['视频长度'] || r.video_length) patch.video_length = r['视频长度'] || r.video_length;
+          if (r['用户类型'] || r.user_type) patch.user_type = r['用户类型'] || r.user_type;
+          if (r['投手备注'] != null || r.notes != null) patch.notes = r['投手备注'] ?? r.notes ?? '';
+          updates.push({ ad_id: adId, patch });
+        }
+        if (updates.length) {
+          A.bulkImportCreativeUpdates(updates);
+          renderAssetLibrary(root, state);
+        } else {
+          A.toast('未在 CSV 中匹配到有效的「素材ID」或「Meta_Ad_ID」列');
+        }
+      };
+      reader.readAsText(file, 'utf-8');
     });
   }
 
-  /* ---------- Creative Preview & 6-Dimension Tag Editor Modal ---------- */
-  function openCreativeModal(c, state, onSaved) {
+  /* ---------- Add New Creative Record Modal ---------- */
+  function openAddCreativeModal(state, onAdded) {
     const A = DellaApp;
+    const nextIdx = A.getAllCreatives().length + 1;
+    const defCode = `DL-M${String(nextIdx).padStart(3, '0')}`;
+    const body = `
+      <form id="addCreativeForm" class="stack">
+        <div class="callout">用于登记即将上线测试、线下合作达人（UGC）或手工归档的素材记录，保存后立即进入素材数据库并参与卖点分析。</div>
+        <div class="form-grid" style="gap:10px">
+          <div>
+            <label class="field-label">素材ID（短码）</label>
+            <input name="asset_code" class="input input-xs" style="width:100%" value="${defCode}" required />
+          </div>
+          <div>
+            <label class="field-label">所属商品</label>
+            <select name="product" class="input input-xs" style="width:100%">
+              ${PRODUCT_OPTIONS.map(p => `<option value="${A.esc(p)}">${A.esc(p)}</option>`).join('')}
+            </select>
+          </div>
+          <div style="grid-column:span 2">
+            <label class="field-label">素材/广告名称</label>
+            <input name="ad_name" class="input input-xs" style="width:100%" placeholder="例：UGC_Garage_12K_DIY安装30s_v1" required />
+          </div>
+          ${TAG_DIMS.map(dim => `
+            <div>
+              <label class="field-label">${dim.label}</label>
+              <select name="${dim.key}" class="input input-xs" style="width:100%">
+                ${dim.options.map(o => `<option value="${o}">${o}</option>`).join('')}
+              </select>
+            </div>
+          `).join('')}
+          <div>
+            <label class="field-label">累计花费 (USD)</label>
+            <input name="tot_spend" type="number" step="1" class="input input-xs" style="width:100%" value="0" />
+          </div>
+          <div>
+            <label class="field-label">CTR (%)</label>
+            <input name="tot_ctr" type="number" step="0.01" class="input input-xs" style="width:100%" value="0" />
+          </div>
+          <div>
+            <label class="field-label">CPA (USD)</label>
+            <input name="tot_cpa" type="number" step="0.1" class="input input-xs" style="width:100%" value="0" />
+          </div>
+          <div>
+            <label class="field-label">ROAS (x)</label>
+            <input name="tot_roas" type="number" step="0.01" class="input input-xs" style="width:100%" value="0" />
+          </div>
+          <div>
+            <label class="field-label">生命周期（天）</label>
+            <input name="active_days" type="number" step="1" class="input input-xs" style="width:100%" value="7" />
+          </div>
+          <div>
+            <label class="field-label">投手复盘备注</label>
+            <input name="notes" class="input input-xs" style="width:100%" placeholder="首3秒钩子 / 复投建议..." />
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:6px">
+          <button type="submit" class="btn btn-primary btn-sm">写入素材数据库</button>
+        </div>
+      </form>
+    `;
+    A.openModal('新增 Meta 素材数据库记录', '保存在本地浏览器，支持随时导出 CSV 沉淀团队资产', body, el => {
+      el.querySelector('#addCreativeForm')?.addEventListener('submit', e => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const spend = Number(fd.get('tot_spend')) || 0;
+        const roas = Number(fd.get('tot_roas')) || 0;
+        const cpa = Number(fd.get('tot_cpa')) || null;
+        const ctr = Number(fd.get('tot_ctr')) || 0;
+        const days = Number(fd.get('active_days')) || 1;
+        const rec = {
+          ad_id: 'manual_' + Date.now(),
+          asset_code: String(fd.get('asset_code') || defCode).trim(),
+          account_key: 'manual',
+          account_label: '投手自建记录',
+          ad_name: String(fd.get('ad_name') || '').trim(),
+          campaign_name: '自建素材库录入',
+          status: 'ACTIVE',
+          media_type: String(fd.get('video_length')).includes('静态') ? 'IMAGE' : 'VIDEO',
+          preview_url: '',
+          product: String(fd.get('product') || PRODUCT_OPTIONS[0]),
+          active_days: days,
+          lifecycle_stage: days >= 21 ? '长青主力' : days >= 7 ? '黄金放量期' : '初期测试',
+          dec_spend: spend, tot_spend: spend,
+          dec_val: spend * roas, tot_val: spend * roas,
+          dec_conv: cpa && cpa > 0 ? Math.round(spend / cpa) : 0,
+          tot_conv: cpa && cpa > 0 ? Math.round(spend / cpa) : 0,
+          dec_roas: roas, tot_roas: roas,
+          dec_cpa: cpa, tot_cpa: cpa,
+          dec_ctr: ctr, tot_ctr: ctr,
+          frequency: null, fatigue: '健康',
+          notes: String(fd.get('notes') || '').trim(),
+          is_manual: true,
+          tags: {
+            format: String(fd.get('format')),
+            selling_point: String(fd.get('selling_point')),
+            scene: String(fd.get('scene')),
+            structure: String(fd.get('structure')),
+            video_length: String(fd.get('video_length')),
+            user_type: String(fd.get('user_type')),
+          },
+        };
+        A.addManualCreative(rec);
+        A.closeModal();
+        if (onAdded) onAdded();
+      });
+    });
+  }
+
+  /* ---------- Creative Preview & Full Database Record Editor Modal ---------- */
+  function openCreativeModal(rawC, state, onSaved) {
+    const A = DellaApp;
+    const c = A.getEffectiveCreative(rawC);
     const eff = A.getEffectiveTags(c);
     const vidObj = (state.data.meta.videos || []).find(v => v.ad_id === c.ad_id);
+    const prodOpts = PRODUCT_OPTIONS.includes(c.product) ? PRODUCT_OPTIONS : [c.product, ...PRODUCT_OPTIONS].filter(Boolean);
 
     const body = `
       <div class="grid-2" style="align-items:start">
         <div class="stack">
           <div style="border-radius:10px;overflow:hidden;border:1px solid var(--border);background:#0f172a;text-align:center">
             ${c.preview_url
-              ? `<img src="${A.esc(c.preview_url)}" alt="${A.esc(c.ad_name)}" style="max-width:100%;max-height:360px;object-fit:contain;display:block;margin:0 auto" />`
+              ? `<img src="${A.esc(c.preview_url)}" alt="${A.esc(c.ad_name)}" style="max-width:100%;max-height:340px;object-fit:contain;display:block;margin:0 auto" />`
               : `<div style="padding:60px;color:#94a3b8">无预览图</div>`}
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px">
-            <span class="pill pill-info">${A.esc(c.media_type)}${c.dur_sec ? ` · ${Math.round(c.dur_sec)}秒` : ''}</span>
+            <span class="pill pill-info">${A.esc(c.asset_code || '')} · ${A.esc(c.media_type)}${c.dur_sec ? ` · ${Math.round(c.dur_sec)}秒` : ''} · 生命周期 ${c.active_days || 0} 天</span>
             ${c.preview_url ? `<a href="${A.esc(c.preview_url)}" target="_blank" rel="noopener" style="color:var(--brand);font-weight:600">新窗口查看高清原图 ↗</a>` : ''}
           </div>
           <div class="panel" style="padding:12px">
             <div style="font-size:12px;font-weight:700;margin-bottom:6px">广告标题与正文文案</div>
             ${c.headline ? `<div style="font-weight:700;margin-bottom:4px">${A.esc(c.headline)}</div>` : ''}
-            <div style="font-size:12px;color:var(--ink-2);white-space:pre-line;max-height:150px;overflow-y:auto">${A.esc(c.primary_text || '（动态目录或未提取到正文文案）')}</div>
+            <div style="font-size:12px;color:var(--ink-2);white-space:pre-line;max-height:140px;overflow-y:auto">${A.esc(c.primary_text || '（动态目录或未提取到正文文案）')}</div>
           </div>
         </div>
 
         <div class="stack">
           <div class="grid-2" style="gap:8px">
-            <div class="kpi-card"><div class="kpi-label">12月花费 / 累计花费</div><div class="kpi-val" style="font-size:17px">${A.fmtUsd(c.dec_spend)}</div><div class="kpi-sub">11-12月累计 ${A.fmtUsd(c.tot_spend)} · 活跃 ${c.active_days} 天</div></div>
-            <div class="kpi-card"><div class="kpi-label">平台 ROAS / CPA</div><div class="kpi-val" style="font-size:17px">${A.fmtRoas(c.dec_roas)}</div><div class="kpi-sub">CPA ${c.dec_cpa != null ? A.fmtUsd(c.dec_cpa) : '—'} · 转化 ${c.dec_conv}</div></div>
-            <div class="kpi-card"><div class="kpi-label">CTR / CPC / CPM</div><div class="kpi-val" style="font-size:17px">${A.fmtPct(c.dec_ctr, 2)}</div><div class="kpi-sub">CPC ${A.fmtUsd(c.dec_cpc, 2)} · CPM ${A.fmtUsd(c.dec_cpm, 2)}</div></div>
+            <div class="kpi-card"><div class="kpi-label">累计花费 / 12月花费</div><div class="kpi-val" style="font-size:17px">${A.fmtUsd(c.tot_spend || c.dec_spend)}</div><div class="kpi-sub">12月 ${A.fmtUsd(c.dec_spend)} · 生命周期 <b>${c.active_days || 0}天</b> (${A.esc(c.lifecycle_stage || '活跃')})</div></div>
+            <div class="kpi-card"><div class="kpi-label">平台 ROAS / CPA</div><div class="kpi-val" style="font-size:17px">${A.fmtRoas(c.tot_roas ?? c.dec_roas)}</div><div class="kpi-sub">CPA ${(c.tot_cpa ?? c.dec_cpa) != null ? A.fmtUsd(c.tot_cpa ?? c.dec_cpa) : '—'} · 转化 ${c.tot_conv ?? c.dec_conv ?? 0}</div></div>
+            <div class="kpi-card"><div class="kpi-label">CTR / CPC / CPM</div><div class="kpi-val" style="font-size:17px">${A.fmtPct(c.tot_ctr ?? c.dec_ctr, 2)}</div><div class="kpi-sub">CPC ${A.fmtUsd(c.dec_cpc, 2)} · CPM ${A.fmtUsd(c.dec_cpm, 2)}</div></div>
             <div class="kpi-card"><div class="kpi-label">频次 / 3秒留存 / 疲劳</div><div class="kpi-val" style="font-size:17px">${c.frequency != null ? c.frequency.toFixed(2) : '—'}</div><div class="kpi-sub">3s留存 ${c.hook_3s != null ? A.fmtPct(c.hook_3s, 1) : '—'} · ${A.esc(c.fatigue)}</div></div>
           </div>
 
           <form id="tagEditForm" class="panel" style="padding:14px">
-            <div style="font-size:13px;font-weight:700;margin-bottom:10px">6 维度素材标签体系（支持人工校准并实时同步卖点分析）</div>
-            <div class="form-grid" style="gap:10px">
+            <div style="font-size:13px;font-weight:700;margin-bottom:10px">素材数据库字段维护（商品归类 + 6 维度标签 + 复盘备注）</div>
+            <div class="form-grid" style="gap:9px">
+              <div style="grid-column:span 2">
+                <label class="field-label">所属商品（DELLA 产品线）</label>
+                <select class="input input-xs" style="width:100%" name="product">
+                  ${prodOpts.map(opt => `<option value="${A.esc(opt)}" ${c.product === opt ? 'selected' : ''}>${A.esc(opt)}</option>`).join('')}
+                </select>
+              </div>
               ${TAG_DIMS.map(dim => `
                 <div>
                   <label class="field-label">${dim.label}</label>
@@ -503,9 +807,14 @@ window.DellaMetaWb = (() => {
                   </select>
                 </div>
               `).join('')}
+              <div style="grid-column:span 2">
+                <label class="field-label">投手复盘备注（如钩子表现、翻拍方向、是否反哺商品页）</label>
+                <input class="input input-xs" style="width:100%" name="notes" value="${A.esc(c.notes || '')}" placeholder="例：前3秒痛点钩子留存34%，建议将DIY安装对比图放入12K PDP首屏..." />
+              </div>
             </div>
-            <div style="margin-top:12px;display:flex;gap:8px;justify-content:flex-end">
-              <button type="submit" class="btn btn-primary btn-sm">保存标签校准</button>
+            <div style="margin-top:12px;display:flex;gap:8px;justify-content:space-between">
+              ${c.is_manual ? `<button type="button" id="btnDelManualAd" class="btn btn-sm" style="color:var(--neg)">删除此自建记录</button>` : '<span></span>'}
+              <button type="submit" class="btn btn-primary btn-sm">保存数据库更新</button>
             </div>
           </form>
 
@@ -520,16 +829,21 @@ window.DellaMetaWb = (() => {
     `;
 
     A.openModal(
-      c.ad_name,
-      `${c.account_label} · Campaign: ${c.campaign_name} · Ad ID: ${c.ad_id}`,
+      `${c.asset_code || ''} · ${c.ad_name}`,
+      `${c.account_label} · 商品：${c.product || 'Mini Split'} · Ad ID: ${c.ad_id}`,
       body,
       el => {
         el.querySelector('#tagEditForm')?.addEventListener('submit', e => {
           e.preventDefault();
           const fd = new FormData(e.target);
-          const next = {};
+          const next = { product: String(fd.get('product') || ''), notes: String(fd.get('notes') || '').trim() };
           for (const dim of TAG_DIMS) next[dim.key] = fd.get(dim.key);
           A.saveCreativeTags(c.ad_id, next);
+          A.closeModal();
+          if (onSaved) onSaved();
+        });
+        el.querySelector('#btnDelManualAd')?.addEventListener('click', () => {
+          A.deleteManualCreative(c.ad_id);
           A.closeModal();
           if (onSaved) onSaved();
         });
@@ -543,37 +857,46 @@ window.DellaMetaWb = (() => {
     );
   }
 
-  /* ---------- 04. 素材卖点与 6 维度标签交叉分析 ---------- */
+  /* ---------- 04. 素材卖点与 6 维度标签交叉分析 + 站内 PDP / SEO 内容反哺 ---------- */
   function renderSellingPoints(root, state) {
     const A = DellaApp;
-    const list = filterByAcc(state.data.meta.creatives || []);
+    const list = filterByAcc(A.getAllCreatives());
     const activeDim = TAG_DIMS.find(d => d.key === ui.sellDim) || TAG_DIMS[1];
+    const fb = state.data.meta.pdp_seo_feedback || {};
 
     // Aggregate by active dimension using effective (including user-calibrated!) tags
-    const agg = {};
-    let totalSp = 0;
-    for (const c of list) {
-      const t = A.getEffectiveTags(c);
-      const val = t[activeDim.key] || '未分类';
-      if (!agg[val]) agg[val] = { label: val, cnt: 0, spend: 0, rev: 0, conv: 0, imp: 0, clk: 0, hookSum: 0, hookCnt: 0 };
-      const sp = c.tot_spend || 0;
-      totalSp += sp;
-      agg[val].cnt++;
-      agg[val].spend += sp;
-      agg[val].rev += c.tot_val || 0;
-      agg[val].conv += c.tot_conv || 0;
-      agg[val].imp += c.dec_cpm > 0 ? (c.dec_spend / c.dec_cpm) * 1000 : 0;
-      agg[val].clk += c.dec_cpc > 0 ? (c.dec_spend / c.dec_cpc) : 0;
-      if (c.hook_3s != null) { agg[val].hookSum += c.hook_3s; agg[val].hookCnt++; }
-    }
-    const rows = Object.values(agg).map(x => ({
-      ...x,
-      share: totalSp > 0 ? (x.spend / totalSp) * 100 : 0,
-      roas: x.spend > 0 ? x.rev / x.spend : 0,
-      cpa: x.conv > 0 ? x.spend / x.conv : null,
-      ctr: x.imp > 0 ? (x.clk / x.imp) * 100 : 0,
-      hook3: x.hookCnt > 0 ? x.hookSum / x.hookCnt : null,
-    })).sort((a, b) => b.spend - a.spend);
+    const aggByKey = dimKey => {
+      const agg = {};
+      let totalSp = 0;
+      for (const c of list) {
+        const t = A.getEffectiveTags(c);
+        const val = t[dimKey] || '未分类';
+        if (!agg[val]) agg[val] = { label: val, cnt: 0, spend: 0, rev: 0, conv: 0, imp: 0, clk: 0, hookSum: 0, hookCnt: 0, lifeSum: 0 };
+        const sp = c.tot_spend || c.dec_spend || 0;
+        totalSp += sp;
+        agg[val].cnt++;
+        agg[val].spend += sp;
+        agg[val].rev += c.tot_val || c.dec_val || 0;
+        agg[val].conv += c.tot_conv || c.dec_conv || 0;
+        agg[val].lifeSum += c.active_days || 0;
+        agg[val].imp += c.dec_cpm > 0 ? (c.dec_spend / c.dec_cpm) * 1000 : 0;
+        agg[val].clk += c.dec_cpc > 0 ? (c.dec_spend / c.dec_cpc) : 0;
+        if (c.hook_3s != null) { agg[val].hookSum += c.hook_3s; agg[val].hookCnt++; }
+      }
+      return Object.values(agg).map(x => ({
+        ...x,
+        share: totalSp > 0 ? (x.spend / totalSp) * 100 : 0,
+        roas: x.spend > 0 ? x.rev / x.spend : 0,
+        cpa: x.conv > 0 ? x.spend / x.conv : null,
+        ctr: x.imp > 0 ? (x.clk / x.imp) * 100 : 0,
+        hook3: x.hookCnt > 0 ? x.hookSum / x.hookCnt : null,
+        avgLife: x.cnt > 0 ? x.lifeSum / x.cnt : 0,
+      })).sort((a, b) => b.spend - a.spend);
+    };
+
+    const rows = aggByKey(activeDim.key);
+    const spStatsMap = {};
+    for (const r of aggByKey('selling_point')) spStatsMap[r.label] = r;
 
     // Build Selling Point x Format Cross Matrix for Heatmap
     const xFmts = TAG_DIMS[0].options;
@@ -583,8 +906,8 @@ window.DellaMetaWb = (() => {
       const t = A.getEffectiveTags(c);
       const k = t.format + '|' + t.selling_point;
       if (!cellMap[k]) cellMap[k] = { sp: 0, rev: 0, cnt: 0 };
-      cellMap[k].sp += c.tot_spend || 0;
-      cellMap[k].rev += c.tot_val || 0;
+      cellMap[k].sp += c.tot_spend || c.dec_spend || 0;
+      cellMap[k].rev += c.tot_val || c.dec_val || 0;
       cellMap[k].cnt++;
     }
     const heatData = [];
@@ -599,11 +922,21 @@ window.DellaMetaWb = (() => {
     });
     combos.sort((a, b) => b.roas - a.roas);
 
+    const blueprints = (fb.angle_blueprints || []).map(bp => ({
+      ...bp,
+      stat: spStatsMap[bp.selling_point] || null,
+    })).sort((a, b) => (b.stat?.roas || 0) - (a.stat?.roas || 0));
+
+    const gscRows = fb.gsc_nonbrand || [];
+    const seoOpps = fb.seo_opps || [];
+    const pdpTargets = fb.pdp_targets || [];
+
     root.innerHTML = `
       <div class="stack">
         <div class="callout pos">
-          <strong>什么内容最打动 DELLA 用户？（基于 11–12 月 ${list.length} 条真实投放素材沉淀）</strong><br/>
+          <strong>什么内容最打动 DELLA 消费者？（基于素材数据库 ${list.length} 条真实投放沉淀）</strong><br/>
           黄金内容组合 Top 3：${combos.slice(0, 3).map((x, i) => `<b>#${i + 1} ${A.esc(x.label)}</b>（ROAS ${A.fmtRoas(x.roas)}，${x.cnt}条，花费 ${A.fmtUsd(x.sp)}）`).join(' · ') || '数据积累中'}。
+          下方已自动将广告验证过的高转化卖点，反哺映射至 <b>站内商品页（PDP）模块改造</b> 与 <b>SEO 冲首页/缺词内容选题</b>。
         </div>
 
         <div class="panel">
@@ -616,7 +949,7 @@ window.DellaMetaWb = (() => {
           <div class="table-wrap">
             <table class="dt">
               <thead>
-                <tr><th>${activeDim.label}</th><th class="num">素材条数</th><th class="num">11-12月累计花费</th><th class="num">花费占比</th><th class="num">平台转化价值</th><th class="num">平台 ROAS</th><th class="num">CPA</th><th class="num">均 CTR</th><th class="num">均 3s 留存</th></tr>
+                <tr><th>${activeDim.label}</th><th class="num">素材条数</th><th class="num">累计花费</th><th class="num">花费占比</th><th class="num">平台 ROAS</th><th class="num">CPA</th><th class="num">均 CTR</th><th class="num">均 3s 留存</th><th class="num">平均生命周期</th></tr>
               </thead>
               <tbody>
                 ${rows.map(r => `<tr>
@@ -624,11 +957,11 @@ window.DellaMetaWb = (() => {
                   <td class="num">${r.cnt}</td>
                   <td class="num"><strong>${A.fmtUsd(r.spend)}</strong></td>
                   <td class="num">${A.fmtPct(r.share, 1)}</td>
-                  <td class="num">${A.fmtUsd(r.rev)}</td>
                   <td class="num ${r.roas >= 10 ? 'pos' : ''}"><strong>${A.fmtRoas(r.roas)}</strong></td>
                   <td class="num">${r.cpa != null ? A.fmtUsd(r.cpa) : '—'}</td>
                   <td class="num">${A.fmtPct(r.ctr, 2)}</td>
                   <td class="num">${r.hook3 != null ? A.fmtPct(r.hook3, 1) : '—'}</td>
+                  <td class="num"><strong>${r.avgLife.toFixed(1)} 天</strong></td>
                 </tr>`).join('')}
               </tbody>
             </table>
@@ -645,11 +978,127 @@ window.DellaMetaWb = (() => {
             <div class="panel-body"><div id="mDimBarChart" class="chart-box"></div></div>
           </div>
         </div>
+
+        <!-- Creative Database -> PDP & SEO Content Construction Feedback Loop -->
+        ${blueprints.length ? `
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">从广告素材数据库反哺：站内商品页（PDP）改造 &amp; SEO 内容建设蓝图</h2>
+              <div class="panel-sub">把 Meta 付费广告真金白银验证过的高 ROAS / 长生命周期卖点，直接转化为独立站详情页高转化模块与自然搜索增量选题</div>
+            </div>
+            <div class="panel-tools">
+              <button class="btn btn-xs" onclick="DellaApp.nav('meta','m_assets')">维护素材数据库 →</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="dt">
+              <thead>
+                <tr>
+                  <th style="width:92px">广告验证卖点</th>
+                  <th class="num" style="width:140px">广告实测表现</th>
+                  <th>站内商品页（PDP）首屏 / 模块改造建议</th>
+                  <th>SEO 博客 / 专题落地页选题</th>
+                  <th>匹配的真实 GSC / 竞品缺词依据</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${blueprints.map(bp => {
+                  const st = bp.stat;
+                  return `<tr>
+                    <td><span class="pill pill-info">${A.esc(bp.selling_point)}</span></td>
+                    <td class="num">
+                      ${st ? `<strong>ROAS ${A.fmtRoas(st.roas)}</strong><div class="muted" style="font-size:10.5px">${st.cnt}条 · 均活 ${st.avgLife.toFixed(0)}天</div>` : '<span class="muted">待扩测</span>'}
+                    </td>
+                    <td style="font-size:12px;line-height:1.45">${A.esc(bp.pdp_module)}<div class="muted" style="font-size:10.5px;margin-top:2px">承接页：${A.esc(bp.target_page)}</div></td>
+                    <td style="font-size:12px;font-weight:600;color:var(--brand);line-height:1.45">${A.esc(bp.seo_topics)}</td>
+                    <td style="font-size:11.5px;color:var(--ink-2);line-height:1.45">${A.esc(bp.matched_keywords)}</td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>` : ''}
+
+        <!-- Real GSC Non-Brand Queries vs DataForSEO Gaps & GA4 Landing Page PDP Health -->
+        ${(gscRows.length || seoOpps.length) ? `
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">DELLA 美国站 GSC 非品牌高展示机会词（近 30 天）</h2>
+                <div class="panel-sub">高展示、低点击、排名 10–50 位的真实自然需求，最适合用广告验证过的卖点内容承接</div>
+              </div>
+            </div>
+            <div class="table-wrap" style="max-height:380px;overflow-y:auto">
+              <table class="dt compact">
+                <thead><tr><th>自然搜索词 (GSC US)</th><th class="num">30天展示</th><th class="num">点击</th><th class="num">平均排名</th><th>建议反哺卖点</th></tr></thead>
+                <tbody>
+                  ${gscRows.slice(0, 18).map(r => {
+                    const ql = r.query.toLowerCase();
+                    const tag = ql.includes('install') ? '安装 (DIY指南)' : ql.includes('heat') ? '制热 (低温热泵)' : ql.includes('cost') || ql.includes('price') ? '性价比 / 节能' : ql.includes('window') ? '静音 / 换代对比' : '制冷 / BTU选型';
+                    return `<tr>
+                      <td><strong>${A.esc(r.query)}</strong></td>
+                      <td class="num">${A.fmtNum(r.impressions)}</td>
+                      <td class="num ${r.clicks === 0 ? 'neg' : ''}">${r.clicks}</td>
+                      <td class="num ${r.position <= 15 ? 'pos' : ''}"><strong>#${r.position}</strong></td>
+                      <td><span class="tag-chip accent">${tag}</span></td>
+                    </tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">${ui.seoTab === 'gaps' ? 'DataForSEO 竞品缺词与冲首页词库（DELLA）' : 'GA4 核心 PDP / 集合页承接体检'}</h2>
+                <div class="panel-sub">${ui.seoTab === 'gaps' ? '对比 Senville / Pioneer / Carrier 的高搜索量缺口与 #11–30 冲首页词' : '高流量高跳出页面优先植入 Meta 爆款卖点图与 UGC 短视频'}</div>
+              </div>
+              <div class="panel-tools">
+                <div class="seg-tabs">
+                  <button class="seg-tab ${ui.seoTab === 'gaps' ? 'active' : ''}" data-seotab="gaps">SEO 缺词/冲首页 (${seoOpps.length})</button>
+                  <button class="seg-tab ${ui.seoTab === 'pdp' ? 'active' : ''}" data-seotab="pdp">PDP 承接体检 (${pdpTargets.length})</button>
+                </div>
+              </div>
+            </div>
+            <div class="table-wrap" style="max-height:380px;overflow-y:auto">
+              ${ui.seoTab === 'gaps' ? `
+                <table class="dt compact">
+                  <thead><tr><th>关键词</th><th class="num">月搜索量</th><th class="num">我方排名</th><th>竞品标杆 / 机会</th></tr></thead>
+                  <tbody>
+                    ${seoOpps.map(o => `<tr>
+                      <td><strong>${A.esc(o.keyword)}</strong>${o.url ? `<div class="muted" style="font-size:10px">${A.esc(o.url)}</div>` : ''}</td>
+                      <td class="num"><strong>${A.fmtNum(o.volume)}</strong></td>
+                      <td class="num ${o.own_rank == null ? 'neg' : o.own_rank <= 15 ? 'pos' : ''}">${o.own_rank != null ? '#' + o.own_rank : '未上榜'}</td>
+                      <td><span class="pill ${o.gap_type === 'MISSING' ? 'pill-neg' : o.gap_type === 'PAGE2' ? 'pill-pos' : 'pill-warn'}">${A.esc(o.comp)}</span></td>
+                    </tr>`).join('')}
+                  </tbody>
+                </table>
+              ` : `
+                <table class="dt compact">
+                  <thead><tr><th>站内商品 / 集合页路径</th><th class="num">GA4 会话</th><th class="num">跳出率</th><th class="num">加购数</th><th class="num">广告 ROAS</th></tr></thead>
+                  <tbody>
+                    ${pdpTargets.map(p => `<tr>
+                      <td class="mono" style="max-width:210px"><span class="trunc" style="display:block" title="${A.esc(p.path)}">${A.esc(p.path)}</span></td>
+                      <td class="num">${A.fmtNum(p.sessions)}</td>
+                      <td class="num ${(p.bounce_rate || 0) >= 60 ? 'neg' : ''}"><strong>${A.fmtPct(p.bounce_rate, 1)}</strong></td>
+                      <td class="num">${A.fmtNum(p.atc)}</td>
+                      <td class="num">${A.fmtRoas(p.ad_roas)}</td>
+                    </tr>`).join('')}
+                  </tbody>
+                </table>
+              `}
+            </div>
+          </div>
+        </div>` : ''}
       </div>
     `;
 
     bindAccToolbar(root, state);
     root.querySelectorAll('[data-sdim]').forEach(b => b.addEventListener('click', () => { ui.sellDim = b.dataset.sdim; renderSellingPoints(root, state); }));
+    root.querySelectorAll('[data-seotab]').forEach(b => b.addEventListener('click', () => { ui.seoTab = b.dataset.seotab; renderSellingPoints(root, state); }));
 
     DellaCharts.renderHeatmap('mHeatChart', { xLabels: xFmts, yLabels: ySps, data: heatData, metricLabel: '平台 ROAS' });
     DellaCharts.renderHBar('mDimBarChart', { labels: rows.map(r => r.label), values: rows.map(r => r.spend), color: '#0866ff', unit: '$' });
@@ -1039,5 +1488,5 @@ window.DellaMetaWb = (() => {
     });
   }
 
-  return { render };
+  return { render, openCreativeModal };
 })();

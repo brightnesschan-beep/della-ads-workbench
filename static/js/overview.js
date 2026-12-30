@@ -5,7 +5,9 @@ window.DellaOverview = (() => {
   let skuState = { mode: 'google_live', quadrant: 'ALL', category: 'ALL', q: '', sort: 'ad_spend', dir: -1 };
 
   function render(root, state) {
-    if (state.page === 'sku_quad') {
+    if (state.page === 'action_center') {
+      window.DellaActionCenter.render(root, state);
+    } else if (state.page === 'sku_quad') {
       renderSkuQuadrantPage(root, state);
     } else if (state.page === 'geo_prod') {
       window.DellaGeoProduct.render(root, state);
@@ -350,6 +352,7 @@ window.DellaOverview = (() => {
 
     root.innerHTML = `
       <div class="stack">
+        ${window.DellaActionCenter ? DellaActionCenter.renderRoleBanner('ALL', state) : ''}
         ${decisionHtml}
         ${modulesHtml}
 

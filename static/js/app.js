@@ -4,17 +4,19 @@
 window.DellaApp = (() => {
   const CFG_KEY = 'della_ads_wb_cfg_v1';
   const TAGS_KEY = 'della_meta_creative_tags_v1';
+  const MANUAL_CREATIVES_KEY = 'della_meta_manual_creatives_v1';
   const SESSION_K = 'della_ads_wb_k';
   const THEME_KEY = 'della_ads_wb_theme';
 
   const WORKSPACES = {
     overview: {
       label: '01 广告经营总览',
-      desc: '共享经营驾驶舱 · SKU 四象限 · 地区×产品矩阵',
+      desc: '每日行动清单 · 7大经营模块 · SKU/区域矩阵',
       pages: [
-        { id: 'exec', idx: '01', name: '广告经营总览（7大模块）', group: '全局经营' },
-        { id: 'sku_quad', idx: '02', name: 'SKU 四象限盈利分析', group: '定价 × 投放联动' },
-        { id: 'geo_prod', idx: '03', name: '地区 × 产品 × 广告矩阵', group: '区域预算决策' },
+        { id: 'action_center', idx: '01', name: '每日行动清单（9大待办）', group: '每日优先执行' },
+        { id: 'exec', idx: '02', name: '广告经营总览（7大模块）', group: '全局经营' },
+        { id: 'sku_quad', idx: '03', name: 'SKU 四象限盈利分析', group: '定价 × 投放联动' },
+        { id: 'geo_prod', idx: '04', name: '地区 × 产品 × 广告矩阵', group: '区域预算决策' },
       ],
     },
     google: {
@@ -38,8 +40,8 @@ window.DellaApp = (() => {
       pages: [
         { id: 'm_overview', idx: '01', name: '投放总览', group: '核心经营' },
         { id: 'm_campaigns', idx: '02', name: 'Campaign 三层分析', group: '核心经营' },
-        { id: 'm_assets', idx: '03', name: '素材资产库（含预览）', group: '素材与创意' },
-        { id: 'm_selling', idx: '04', name: '素材卖点与标签分析', group: '素材与创意' },
+        { id: 'm_assets', idx: '03', name: '素材资产数据库（可维护）', group: '素材与创意' },
+        { id: 'm_selling', idx: '04', name: '卖点分析 & PDP/SEO 反哺', group: '素材与创意' },
         { id: 'm_video', idx: '05', name: '视频留存深度分析', group: '素材与创意' },
         { id: 'm_fatigue', idx: '06', name: '素材疲劳监控', group: '素材与创意' },
         { id: 'm_audience', idx: '07', name: '人群与新客分析', group: '获客与放量' },
@@ -59,6 +61,7 @@ window.DellaApp = (() => {
     dateEnd: '2026-12-28',
     cfg: null,
     customTags: {},
+    manualCreatives: [],
     metaAccount: 'ALL',
     ui: {},
   };
@@ -217,22 +220,72 @@ window.DellaApp = (() => {
     return agg.days > 0 ? agg : null;
   }
 
-  /* ---------- Creative Custom Tag Persistence ---------- */
+  /* ---------- Creative Database & Custom Tag Persistence ---------- */
   function loadCustomTags() {
     try {
       state.customTags = JSON.parse(localStorage.getItem(TAGS_KEY) || '{}') || {};
     } catch {
       state.customTags = {};
     }
+    try {
+      state.manualCreatives = JSON.parse(localStorage.getItem(MANUAL_CREATIVES_KEY) || '[]') || [];
+    } catch {
+      state.manualCreatives = [];
+    }
   }
   function getEffectiveTags(creative) {
     const ov = state.customTags[creative.ad_id];
-    return ov ? { ...creative.tags, ...ov } : creative.tags;
+    const base = creative.tags || {};
+    if (!ov) return base;
+    return {
+      format: ov.format ?? base.format,
+      selling_point: ov.selling_point ?? base.selling_point,
+      scene: ov.scene ?? base.scene,
+      structure: ov.structure ?? base.structure,
+      video_length: ov.video_length ?? base.video_length,
+      user_type: ov.user_type ?? base.user_type,
+    };
   }
-  function saveCreativeTags(adId, nextTags) {
-    state.customTags[adId] = nextTags;
+  function getEffectiveCreative(creative) {
+    const ov = state.customTags[creative.ad_id];
+    if (!ov) return creative;
+    return {
+      ...creative,
+      product: ov.product != null && ov.product !== '' ? ov.product : creative.product,
+      notes: ov.notes != null ? ov.notes : (creative.notes || ''),
+      tags: getEffectiveTags(creative),
+    };
+  }
+  function getAllCreatives() {
+    const base = (state.data?.meta?.creatives || []).map(getEffectiveCreative);
+    const manual = (state.manualCreatives || []).map(getEffectiveCreative);
+    return [...manual, ...base];
+  }
+  function saveCreativeTags(adId, nextPatch) {
+    state.customTags[adId] = { ...(state.customTags[adId] || {}), ...nextPatch };
     try { localStorage.setItem(TAGS_KEY, JSON.stringify(state.customTags)); } catch {}
-    toast('素材 6 维度标签已保存，卖点交叉分析已即时重算');
+    toast('素材数据库记录与 6 维度标签已保存，卖点分析及 PDP/SEO 建议已即时重算');
+  }
+  function addManualCreative(rec) {
+    state.manualCreatives = [rec, ...(state.manualCreatives || [])];
+    try { localStorage.setItem(MANUAL_CREATIVES_KEY, JSON.stringify(state.manualCreatives)); } catch {}
+    toast(`已新增素材记录 ${rec.asset_code}，并写入本地素材数据库`);
+  }
+  function deleteManualCreative(adId) {
+    state.manualCreatives = (state.manualCreatives || []).filter(x => x.ad_id !== adId);
+    try { localStorage.setItem(MANUAL_CREATIVES_KEY, JSON.stringify(state.manualCreatives)); } catch {}
+    toast('已删除自定义素材记录');
+  }
+  function bulkImportCreativeUpdates(updates) {
+    let updated = 0;
+    for (const u of updates) {
+      if (!u.ad_id) continue;
+      state.customTags[u.ad_id] = { ...(state.customTags[u.ad_id] || {}), ...u.patch };
+      updated++;
+    }
+    try { localStorage.setItem(TAGS_KEY, JSON.stringify(state.customTags)); } catch {}
+    toast(`已从 CSV 批量同步更新 ${updated} 条素材标签与商品归类`);
+    return updated;
   }
 
   /* ---------- Config Persistence ---------- */
@@ -314,7 +367,8 @@ window.DellaApp = (() => {
     if (!WORKSPACES[ws]) ws = 'overview';
     state.ws = ws;
     const validPages = WORKSPACES[ws].pages.map(p => p.id);
-    state.page = (page && validPages.includes(page)) ? page : validPages[0];
+    const defaultPage = ws === 'overview' ? 'exec' : validPages[0];
+    state.page = (page && validPages.includes(page)) ? page : defaultPage;
     syncUrlHash();
     closeMobileSidebar();
     render();
@@ -330,11 +384,15 @@ window.DellaApp = (() => {
     const fatigueCnt = (state.data?.meta?.fatigue || []).filter(x => x.fatigue === '严重疲劳').length;
     const q4Cnt = (state.data?.overview?.sku_matrix || []).filter(x => x.quadrant === 'Q4').length;
     const geoScaleCnt = (state.data?.geo_product?.states || []).filter(x => x.action === '重点加预算').length;
+    const p0ActionCnt = (state.data?.action_center?.queues || [])
+      .filter(q => q.priority === 'P0')
+      .reduce((s, q) => s + (q.items || []).length, 0);
     const badges = {
+      action_center: p0ActionCnt > 0 ? { text: p0ActionCnt + ' P0急', cls: 'alert' } : null,
       sku_quad: q4Cnt > 0 ? { text: q4Cnt + ' 亏损', cls: 'alert' } : null,
       geo_prod: geoScaleCnt > 0 ? { text: geoScaleCnt + ' 州可放量', cls: 'ok' } : null,
       g_search: wasteCnt > 0 ? { text: wasteCnt + ' 浪费词', cls: 'alert' } : null,
-      m_assets: { text: (state.data?.meta?.creatives || []).length + ' 条', cls: 'ok' },
+      m_assets: { text: getAllCreatives().length + ' 条', cls: 'ok' },
       m_fatigue: fatigueCnt > 0 ? { text: fatigueCnt + ' 告警', cls: 'alert' } : null,
     };
 
@@ -689,5 +747,6 @@ window.DellaApp = (() => {
     state, WORKSPACES, esc, fmtUsd, fmtNum, fmtPct, fmtRoas, fmtDelta,
     toast, nav, render, aggregateDaily, prevPeriodAgg, sliceDaily, diffDays,
     renderDecisionStrip, openModal, closeModal, getEffectiveTags, saveCreativeTags,
+    getAllCreatives, getEffectiveCreative, addManualCreative, deleteManualCreative, bulkImportCreativeUpdates,
   };
 })();

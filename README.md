@@ -4,7 +4,7 @@ Dedicated DELLA Ads Executive Overview & Dual Media Buyer Workbenches (**Google 
 
 - **Data Watermark (PT)**: `2026-12-28` (closed-day common watermark, plus intraday pulse)
 - **Architecture**:
-  - `01 广告经营总览`: 7 core executive modules + SKU 4-Quadrant Profitability Matrix (linked to Base44 Pricing System & MSKU Cost Workbook) + Region × Product (BTU) × Weather × Warehouse Stock × Freight × Profit Decision Matrix
+  - `01 广告经营总览`: Daily 9-Queue Action Center (scale/loss/zero-conv/low-imp/decline/fatigue/new-terms/OOS-spending/pacing) + 7 Executive Modules + SKU 4-Quadrant Profitability Matrix + Region × Product (BTU) × Weather × Warehouse Stock × Freight × Profit Decision Matrix
   - `02 DELLA Google Ads 工作台`: 9 dedicated views (Overview, Campaigns, PMax, Products, Search Terms, Feed/GMC, Geo & Weather, Landing Pages, Change Audit)
-  - `03 DELLA Meta Ads 工作台`: 9 dedicated views (Overview, Campaign/AdSet/Ad, Creative Asset Library with live previews & 6-dimension tagging, Selling-Point Cross Matrix, Video Retention Curves, Creative Fatigue, Audience, Creative Testing, Scaling Tracker)
+  - `03 DELLA Meta Ads 工作台`: 9 dedicated views (Overview, Campaign/AdSet/Ad, Maintainable Creative Asset Database with short IDs, lifecycle days, live previews, manual add & CSV import/export, Selling-Point Cross Matrix + PDP & SEO Content Feedback Loop backed by GSC/DataForSEO/GA4, Video Retention Curves, Creative Fatigue, Audience, Creative Testing, Scaling Tracker)
 - **Security**: All business metrics in `data/della_ads_payload.enc.json` are gzip-compressed and encrypted with AES-256-GCM. Zero plaintext metrics or credentials are stored in this repository. Open with the `#k=<access-key>` fragment URL to unlock locally in the browser.
