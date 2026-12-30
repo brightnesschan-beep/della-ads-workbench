@@ -10,10 +10,11 @@ window.DellaApp = (() => {
   const WORKSPACES = {
     overview: {
       label: '01 广告经营总览',
-      desc: '共享经营驾驶舱 · SKU 四象限盈利分析',
+      desc: '共享经营驾驶舱 · SKU 四象限 · 地区×产品矩阵',
       pages: [
         { id: 'exec', idx: '01', name: '广告经营总览（7大模块）', group: '全局经营' },
         { id: 'sku_quad', idx: '02', name: 'SKU 四象限盈利分析', group: '定价 × 投放联动' },
+        { id: 'geo_prod', idx: '03', name: '地区 × 产品 × 广告矩阵', group: '区域预算决策' },
       ],
     },
     google: {
@@ -328,8 +329,10 @@ window.DellaApp = (() => {
     const wasteCnt = (state.data?.google?.search?.waste || []).length;
     const fatigueCnt = (state.data?.meta?.fatigue || []).filter(x => x.fatigue === '严重疲劳').length;
     const q4Cnt = (state.data?.overview?.sku_matrix || []).filter(x => x.quadrant === 'Q4').length;
+    const geoScaleCnt = (state.data?.geo_product?.states || []).filter(x => x.action === '重点加预算').length;
     const badges = {
       sku_quad: q4Cnt > 0 ? { text: q4Cnt + ' 亏损', cls: 'alert' } : null,
+      geo_prod: geoScaleCnt > 0 ? { text: geoScaleCnt + ' 州可放量', cls: 'ok' } : null,
       g_search: wasteCnt > 0 ? { text: wasteCnt + ' 浪费词', cls: 'alert' } : null,
       m_assets: { text: (state.data?.meta?.creatives || []).length + ' 条', cls: 'ok' },
       m_fatigue: fatigueCnt > 0 ? { text: fatigueCnt + ' 告警', cls: 'alert' } : null,
@@ -640,10 +643,16 @@ window.DellaApp = (() => {
     document.querySelectorAll('[data-copy-ws]').forEach(btn => {
       btn.addEventListener('click', () => {
         const targetWs = btn.dataset.copyWs;
+        const targetPage = btn.dataset.copyPage;
         const base = location.origin + location.pathname;
-        const url = `${base}#k=${state.keyText}&ws=${targetWs}`;
+        const url = targetPage
+          ? `${base}#k=${state.keyText}&ws=${targetWs}&page=${targetPage}`
+          : `${base}#k=${state.keyText}&ws=${targetWs}`;
+        const label = targetPage
+          ? (WORKSPACES[targetWs].pages.find(p => p.id === targetPage)?.name || WORKSPACES[targetWs].label)
+          : WORKSPACES[targetWs].label;
         navigator.clipboard?.writeText(url).then(() => {
-          toast(`已复制「${WORKSPACES[targetWs].label}」直达加密链接`);
+          toast(`已复制「${label}」直达加密链接`);
         }).catch(() => toast(url));
       });
     });

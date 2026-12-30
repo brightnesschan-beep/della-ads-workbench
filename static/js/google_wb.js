@@ -783,7 +783,10 @@ window.DellaGoogleWb = (() => {
         </div>
 
         <div class="panel">
-          <div class="panel-head"><div><h2 class="panel-title">美国 50 州 + DC 投放成本、独立站转化与实测天气全景表</h2><div class="panel-sub">广告花费/ROAS 口径为近 3 周闭周（12-07 ~ 12-27），天气为近 7 天 NOAA 实测均温与 HDD65 累计值</div></div></div>
+          <div class="panel-head">
+            <div><h2 class="panel-title">美国 50 州 + DC 投放成本、独立站转化与实测天气全景表</h2><div class="panel-sub">广告花费/ROAS 口径为近 3 周闭周（12-07 ~ 12-27），天气为近 7 天 NOAA 实测均温与 HDD65 累计值</div></div>
+            <div class="panel-tools"><button class="btn btn-sm btn-primary" onclick="DellaApp.nav('overview','geo_prod')">进入「地区 × BTU产品 × 仓存 × 利润」预算决策矩阵 →</button></div>
+          </div>
           <div class="table-wrap">
             <table class="dt">
               <thead>

@@ -7,6 +7,8 @@ window.DellaOverview = (() => {
   function render(root, state) {
     if (state.page === 'sku_quad') {
       renderSkuQuadrantPage(root, state);
+    } else if (state.page === 'geo_prod') {
+      window.DellaGeoProduct.render(root, state);
     } else {
       renderExecOverview(root, state);
     }

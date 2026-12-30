@@ -353,6 +353,7 @@ window.DellaCharts = (() => {
       xAxis: { type: 'category', data: xLabels, axisLabel: { interval: 0, color: t.ink2, fontSize: 11 }, splitArea: { show: true } },
       yAxis: { type: 'category', data: yLabels, axisLabel: { interval: 0, color: t.ink2, fontSize: 11 }, splitArea: { show: true } },
       visualMap: {
+        dimension: 2,
         min: 0, max: maxV, show: false,
         inRange: { color: t.dark ? ['#1e293b', '#1d4ed8', '#059669'] : ['#f1f5f9', '#93c5fd', '#10b981'] },
       },
@@ -361,15 +362,181 @@ window.DellaCharts = (() => {
         data,
         label: {
           show: true,
-          color: t.ink1,
           fontSize: 11.5,
           fontWeight: 600,
-          formatter: p => (p.data[2] > 0 ? p.data[2].toFixed(2) + 'x' : '—'),
+          formatter: p => {
+            const v = p.data[2];
+            if (!(v > 0)) return '{dim|—}';
+            return v >= maxV * 0.55 ? `{inv|${v.toFixed(2)}x}` : `{norm|${v.toFixed(2)}x}`;
+          },
+          rich: {
+            inv: { color: '#ffffff', fontWeight: 700, fontSize: 11.5 },
+            norm: { color: t.ink1, fontWeight: 600, fontSize: 11.5 },
+            dim: { color: t.ink3, fontWeight: 400, fontSize: 11 },
+          },
         },
         itemStyle: { borderColor: t.surface, borderWidth: 2, borderRadius: 4 },
       }],
     });
   }
 
-  return { mount, disposeAll, renderTrend, renderSkuQuadrant, renderHBar, renderVideoCurve, renderHeatmap };
+  /* 6. Region x BTU Demand Heatmap */
+  function renderRegionBtuHeatmap(elId, { btuLabels, regionLabels, data }) {
+    const t = themeTokens();
+    const maxU = Math.max(10, ...data.map(d => d[2] || 0));
+    return mount(elId, {
+      backgroundColor: 'transparent',
+      tooltip: {
+        position: 'top',
+        backgroundColor: t.surface,
+        borderColor: t.border,
+        textStyle: { color: t.ink1, fontSize: 12 },
+        formatter: p => {
+          const [bi, ri, units, pct, stock] = p.data;
+          const stkColor = stock < 30 ? '#dc2626' : '#059669';
+          return `<b>${regionLabels[ri]} × ${btuLabels[bi]}</b><br/>11–12月实发：<b>${units} 台</b>（占该区 ${pct}%）<br/>对应主仓实时可用库存：<b style="color:${stkColor}">${stock} 台</b>`;
+        },
+      },
+      grid: { top: 14, left: 92, right: 16, bottom: 64 },
+      xAxis: {
+        type: 'category',
+        data: btuLabels,
+        axisTick: { show: false },
+        axisLine: { lineStyle: { color: t.border } },
+        axisLabel: { interval: 0, rotate: 28, color: t.ink2, fontSize: 10.5 },
+        splitArea: { show: true, areaStyle: { color: [t.dark ? 'rgba(255,255,255,0.015)' : 'rgba(15,23,42,0.015)', 'transparent'] } },
+      },
+      yAxis: {
+        type: 'category',
+        data: regionLabels,
+        axisTick: { show: false },
+        axisLine: { lineStyle: { color: t.border } },
+        axisLabel: { interval: 0, color: t.ink2, fontSize: 11.5 },
+        splitArea: { show: true, areaStyle: { color: [t.dark ? 'rgba(255,255,255,0.015)' : 'rgba(15,23,42,0.015)', 'transparent'] } },
+      },
+      visualMap: {
+        dimension: 2,
+        min: 0, max: maxU, show: false,
+        inRange: {
+          color: t.dark
+            ? ['#1e293b', '#1e3a5f', '#1d4ed8', '#2563eb', '#10b981']
+            : ['#f1f5f9', '#dbeafe', '#93c5fd', '#3b82f6', '#1d4ed8'],
+        },
+      },
+      series: [{
+        type: 'heatmap',
+        data,
+        label: {
+          show: true,
+          formatter: p => {
+            const v = p.data[2] || 0;
+            if (v <= 0) return '{dim|·}';
+            return v >= maxU * 0.45 ? `{inv|${v}}` : `{norm|${v}}`;
+          },
+          rich: {
+            inv: { color: '#ffffff', fontWeight: 700, fontSize: 11.5 },
+            norm: { color: t.ink1, fontWeight: 600, fontSize: 11.5 },
+            dim: { color: t.ink3, fontWeight: 500, fontSize: 11 },
+          },
+        },
+        itemStyle: { borderColor: t.surface, borderWidth: 3, borderRadius: 5 },
+      }],
+    });
+  }
+
+  /* 7. State CVR x Regional Post-Ad Profit Decision Bubble Matrix */
+  function renderStateProfitBubble(elId, states, { onSelectState }) {
+    const t = themeTokens();
+    const colors = { '重点加预算': '#059669', '补货再放量': '#d97706', '稳投提效': '#2563eb', '控本降价': '#dc2626' };
+    const maxSales = Math.max(10000, ...states.map(s => s.shop_sales || 0));
+    const groups = { '重点加预算': [], '补货再放量': [], '稳投提效': [], '控本降价': [] };
+
+    for (const s of states) {
+      if ((s.shop_sales || 0) <= 0 && (s.ad_spend || 0) <= 0) continue;
+      const cvr = Math.min(2.4, Math.max(0, Number((s.cvr || 0).toFixed(2))));
+      const prof = Number((s.post_ad_profit || 0).toFixed(0));
+      const sz = Math.max(12, Math.min(46, 11 + 35 * Math.sqrt((s.shop_sales || 500) / maxSales)));
+      const key = groups[s.action] ? s.action : '稳投提效';
+      groups[key].push({ value: [cvr, prof, s.shop_sales || 0, sz], name: s.state, raw: s });
+    }
+
+    const avgCvr = 0.65;
+    const series = Object.keys(groups).map((act, idx) => ({
+      name: act,
+      type: 'scatter',
+      symbolSize: d => d[3],
+      itemStyle: { color: colors[act], opacity: 0.84, borderColor: t.surface, borderWidth: 1.5 },
+      label: {
+        show: true,
+        formatter: p => (p.data.raw.shop_sales >= 16000 || p.data.raw.post_ad_profit >= 4000 ? p.data.raw.state : ''),
+        color: '#ffffff',
+        fontSize: 10.5,
+        fontWeight: 700,
+      },
+      emphasis: { scale: 1.15 },
+      data: groups[act],
+      markLine: idx === 0 ? {
+        silent: true,
+        symbol: 'none',
+        lineStyle: { color: t.ink3, type: 'dashed', width: 1.3 },
+        data: [
+          { yAxis: 0, label: { formatter: '广告后盈亏平衡线 ($0)', position: 'insideEndTop', color: t.neg, fontSize: 11, fontWeight: 700 } },
+          { xAxis: avgCvr, label: { formatter: `全站均 CVR ${avgCvr}%`, position: 'end', distance: 6, color: t.ink3, fontSize: 11 } },
+        ],
+      } : undefined,
+    }));
+
+    const chart = mount(elId, {
+      backgroundColor: 'transparent',
+      legend: { top: 2, left: 0, textStyle: { color: t.ink2, fontSize: 11.5 } },
+      grid: { top: 70, left: 68, right: 24, bottom: 44 },
+      tooltip: {
+        trigger: 'item',
+        backgroundColor: t.surface,
+        borderColor: t.border,
+        textStyle: { color: t.ink1, fontSize: 12 },
+        formatter: p => {
+          const s = p.data.raw;
+          const pc = s.post_ad_profit >= 0 ? '#059669' : '#dc2626';
+          return `<div style="min-width:230px;line-height:1.6">
+            <div style="font-weight:700;margin-bottom:4px">${s.state} ${s.name} · <span style="color:${colors[s.action]}">${s.action}</span></div>
+            <div>12月净销：<b>$${Math.round(s.shop_sales).toLocaleString()}</b>（${s.shop_orders}单） · CVR <b>${s.cvr}%</b></div>
+            <div>分州广告花费：<b>$${Math.round(s.ad_spend).toLocaleString()}</b> · MER <b>${s.mer}x</b></div>
+            <div>估算广告后利润：<b style="color:${pc}">${s.post_ad_profit >= 0 ? '+' : ''}$${Math.round(s.post_ad_profit).toLocaleString()}</b></div>
+            <div>主力 BTU：<b>${s.top_btu}</b> · 主仓可用 <b>${s.local_stock_top_btu}</b> 台</div>
+            <div>单均物流：<b>$${s.est_unit_freight}</b>（跨仓率 ${s.cross_pct}%） · 均温 ${s.tavg_f ?? '—'}°F</div>
+            <div style="margin-top:4px;font-size:11px;color:#2563eb">点击查看单州 6 维剖析 →</div>
+          </div>`;
+        },
+      },
+      xAxis: {
+        type: 'value',
+        name: '独立站州级会话转化率 CVR (%)',
+        nameLocation: 'middle',
+        nameGap: 26,
+        nameTextStyle: { color: t.ink3, fontSize: 11.5 },
+        min: 0,
+        axisLabel: { color: t.ink3, fontSize: 11, formatter: v => v.toFixed(1) + '%' },
+        splitLine: { lineStyle: { color: t.border, type: 'dashed' } },
+      },
+      yAxis: {
+        type: 'value',
+        name: '估算广告后贡献利润 (USD)',
+        nameGap: 14,
+        nameTextStyle: { color: t.ink3, fontSize: 11.5 },
+        axisLabel: { color: t.ink3, fontSize: 11, formatter: v => '$' + Number(v).toLocaleString() },
+        splitLine: { lineStyle: { color: t.border, type: 'dashed' } },
+      },
+      series,
+    });
+
+    if (chart && onSelectState) {
+      chart.on('click', params => {
+        if (params.data && params.data.raw) onSelectState(params.data.raw);
+      });
+    }
+    return chart;
+  }
+
+  return { mount, disposeAll, renderTrend, renderSkuQuadrant, renderHBar, renderVideoCurve, renderHeatmap, renderRegionBtuHeatmap, renderStateProfitBubble };
 })();
