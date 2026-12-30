@@ -1,0 +1,1023 @@
+/* ==========================================================================
+   Workspace 02: DELLA Google Ads 9-Page Media Buyer Workbench
+   ========================================================================== */
+window.DellaGoogleWb = (() => {
+  let ui = {
+    campCh: 'ALL', campStatus: 'ALL', campQ: '',
+    prodStatus: 'ALL', prodQ: '',
+    stType: 'ALL', stTab: 'terms', stQ: '',
+    feedPos: 'ALL',
+    lpFilter: 'ALL',
+    chgTab: 'budget',
+  };
+
+  function render(root, state) {
+    const p = state.page;
+    const map = {
+      g_overview: renderOverview,
+      g_campaigns: renderCampaigns,
+      g_pmax: renderPMax,
+      g_products: renderProducts,
+      g_search: renderSearchTerms,
+      g_feed: renderFeed,
+      g_geo: renderGeoWeather,
+      g_landing: renderLandingPages,
+      g_changes: renderChanges,
+    };
+    (map[p] || renderOverview)(root, state);
+  }
+
+  /* ---------- 01. Google 投放经营总览 ---------- */
+  function renderOverview(root, state) {
+    const A = DellaApp;
+    const cur = A.aggregateDaily();
+    const prv = A.prevPeriodAgg();
+    const cfg = state.cfg;
+    const G = state.data.google;
+    const dailyBud = state.data.sys.daily_budgets.google || 4040;
+    const avgDay = cur.days > 0 ? cur.g_sp / cur.days : 0;
+    const mtdG = A.aggregateDaily('2026-12-01', state.dateEnd).g_sp;
+    const budPace = cfg.googleBudget > 0 ? (mtdG / cfg.googleBudget) * 100 : 0;
+    const estProfit = cur.g_val * (cur.pre_ad_margin_pct / 100) - cur.g_sp;
+
+    // Channel type rollup
+    const chMap = {};
+    for (const c of G.campaigns) {
+      const ch = c.channel || 'OTHER';
+      if (!chMap[ch]) chMap[ch] = { ch, cnt: 0, spend: 0, val: 0, conv: 0, clicks: 0, imp: 0 };
+      chMap[ch].cnt++;
+      chMap[ch].spend += c.spend || 0;
+      chMap[ch].val += c.conv_value || 0;
+      chMap[ch].conv += c.conversions || 0;
+      chMap[ch].clicks += c.clicks || 0;
+      chMap[ch].imp += c.impressions || 0;
+    }
+    const chList = Object.values(chMap).sort((a, b) => b.spend - a.spend);
+
+    // 4-Question Decision Strip for Google Media Buyer
+    const winners = G.campaigns.filter(c => (c.spend || 0) >= 1500 && (c.roas || 0) >= cfg.googleTargetRoas);
+    const wasteSum = (G.search.waste || []).reduce((s, x) => s + (x.spend || 0), 0);
+    const riskLpSum = (G.landing.groups || []).filter(x => x.is_risk).reduce((s, x) => s + (x.spend || 0), 0);
+    const aboveGmc = (G.feed.position_dist || {}).ABOVE_BENCHMARK || 0;
+
+    root.innerHTML = `
+      <div class="stack">
+        ${A.renderDecisionStrip([
+          {
+            q: '1. 哪些 Google 广告赚钱？',
+            tag: '盈利核心', tone: 'profit',
+            metric: `${winners.length} 个高 ROAS 主力系列`,
+            body: `区间估算广告后贡献利润 <b class="${estProfit >= 0 ? 'pos' : 'neg'}">${A.fmtUsd(estProfit)}</b>。头部主力 <b>${A.esc((winners[0]?.name || '').slice(0, 26))}</b> ROAS 达 <b>${A.fmtRoas(winners[0]?.roas)}</b>。`,
+            action: { ws: 'google', page: 'g_campaigns', label: '查看全量 Campaign 盈利' },
+          },
+          {
+            q: '2. 哪些广告可以放量？',
+            tag: '放量空间', tone: 'scale',
+            metric: `日预算消耗率 ${A.fmtPct((avgDay / Math.max(1, dailyBud)) * 100)}`,
+            body: `Multi-Zone PMax 与高毛利 SKU（保本仅 2.8x）当前效率远超保本线，结合寒潮州需求可定向放量。`,
+            action: { ws: 'google', page: 'g_pmax', label: '进入 PMax 受众与素材组' },
+          },
+          {
+            q: '3. 哪些广告在浪费预算？',
+            tag: '止损项', tone: 'waste',
+            metric: `${A.fmtUsd(wasteSum + riskLpSum)} 可立即止损`,
+            body: `含 <b>${A.fmtUsd(wasteSum)}</b> 零转化搜索词（${G.search.waste.length}个）+ <b>${A.fmtUsd(riskLpSum)}</b> 非转化/客服/博客跑偏落地页花费。`,
+            action: { ws: 'google', page: 'g_search', label: '立即导出否词与止损清单' },
+          },
+          {
+            q: '4. 下一阶段应该测试什么？',
+            tag: '测试建议', tone: 'test',
+            metric: `${aboveGmc} 款 GMC 价格偏高`,
+            body: `排查 GMC 价格高于市场基准的 ${aboveGmc} 款 SKU，优化高跳出/高售前咨询落地页，拆分低毛利 12K 单联机出价。`,
+            action: { ws: 'google', page: 'g_feed', label: '查看 Feed 与竞品比价' },
+          },
+        ])}
+
+        <div class="grid-5">
+          <div class="kpi-card">
+            <div class="kpi-label"><span>Google 总花费</span>${prv ? A.fmtDelta(cur.g_sp, prv.g_sp) : ''}</div>
+            <div class="kpi-val">${A.fmtUsd(cur.g_sp)}</div>
+            <div class="kpi-sub">日均 ${A.fmtUsd(avgDay)} · 启用日预算 ${A.fmtUsd(dailyBud)}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label"><span>平台自报 ROAS</span>${prv ? A.fmtDelta(cur.g_roas, prv.g_roas) : ''}</div>
+            <div class="kpi-val ${cur.g_roas >= cfg.googleTargetRoas ? 'pos' : 'warn'}">${A.fmtRoas(cur.g_roas)}</div>
+            <div class="kpi-sub">目标 ${A.fmtRoas(cfg.googleTargetRoas)} ${cur.g_align_roas != null ? `· Align 一方 ${A.fmtRoas(cur.g_align_roas)}` : ''}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label"><span>单次转化成本 CPA</span>${prv ? A.fmtDelta(cur.g_cpa, prv.g_cpa, { invert: true }) : ''}</div>
+            <div class="kpi-val">${A.fmtUsd(cur.g_cpa)}</div>
+            <div class="kpi-sub">转化数 ${A.fmtNum(cur.g_conv, 1)} · 价值 ${A.fmtUsd(cur.g_val)}</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label"><span>估算广告后贡献利润</span><span class="pill ${estProfit >= 0 ? 'pill-pos' : 'pill-neg'}">${estProfit >= 0 ? '盈利' : '亏损'}</span></div>
+            <div class="kpi-val ${estProfit >= 0 ? 'pos' : 'neg'}">${estProfit >= 0 ? '+' : ''}${A.fmtUsd(estProfit)}</div>
+            <div class="kpi-sub">按广告前率 ${A.fmtPct(cur.pre_ad_margin_pct, 1)} 测算</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label"><span>Google 月度预算进度</span><span>${A.fmtPct(budPace, 1)}</span></div>
+            <div class="kpi-val">${A.fmtUsd(mtdG)}</div>
+            <div class="kpi-sub">月度预算目标 ${A.fmtUsd(cfg.googleBudget)}</div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-head">
+              <div><h2 class="panel-title">Google Ads 逐日花费、转化价值与 ROAS 趋势</h2></div>
+            </div>
+            <div class="panel-body"><div id="gOvTrend" class="chart-box"></div></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div><h2 class="panel-title">分广告类型结构对比（12月MTD）</h2><div class="panel-sub">PMax / Search / Shopping / Demand Gen / Video 花费与效率</div></div>
+            </div>
+            <div class="table-wrap">
+              <table class="dt">
+                <thead>
+                  <tr><th>类型</th><th class="num">系列数</th><th class="num">花费</th><th class="num">占比</th><th class="num">转化</th><th class="num">转化价值</th><th class="num">ROAS</th><th class="num">CPA</th></tr>
+                </thead>
+                <tbody>
+                  ${(() => {
+                    const tot = chList.reduce((s, x) => s + x.spend, 0) || 1;
+                    return chList.map(c => `<tr>
+                      <td><strong>${A.esc(c.ch)}</strong></td>
+                      <td class="num">${c.cnt}</td>
+                      <td class="num"><strong>${A.fmtUsd(c.spend)}</strong></td>
+                      <td class="num">${A.fmtPct((c.spend / tot) * 100, 1)}</td>
+                      <td class="num">${A.fmtNum(c.conv, 1)}</td>
+                      <td class="num">${A.fmtUsd(c.val)}</td>
+                      <td class="num"><strong>${A.fmtRoas(c.spend > 0 ? c.val / c.spend : 0)}</strong></td>
+                      <td class="num">${c.conv > 0 ? A.fmtUsd(c.spend / c.conv) : '—'}</td>
+                    </tr>`).join('');
+                  })()}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const rows = cur.rows;
+    DellaCharts.renderTrend('gOvTrend', {
+      dates: rows.map(r => r.d),
+      bars: [
+        { name: 'Google 转化价值', data: rows.map(r => r.g_val), color: 'rgba(37, 99, 235, 0.22)' },
+        { name: 'Google 花费', data: rows.map(r => r.g_sp), color: '#1a73e8' },
+      ],
+      lines: [
+        { name: 'Google 平台 ROAS', data: rows.map(r => r.g_sp > 0 ? Number((r.g_val / r.g_sp).toFixed(2)) : null), color: '#059669', yAxisIndex: 1 },
+        { name: '目标 ROAS', data: rows.map(() => cfg.googleTargetRoas), color: '#d97706', dashed: true, yAxisIndex: 1 },
+      ],
+      leftFmt: '$', rightFmt: 'x',
+    });
+  }
+
+  /* ---------- 02. Campaign 管理 ---------- */
+  function renderCampaigns(root, state) {
+    const A = DellaApp;
+    const camps = state.data.google.campaigns || [];
+    const channels = ['ALL', ...Array.from(new Set(camps.map(c => c.channel)))];
+    const list = camps.filter(c => {
+      if (ui.campCh !== 'ALL' && c.channel !== ui.campCh) return false;
+      if (ui.campStatus !== 'ALL' && c.status !== ui.campStatus) return false;
+      if (ui.campQ && !c.name.toLowerCase().includes(ui.campQ.toLowerCase())) return false;
+      return true;
+    });
+
+    const totSp = list.reduce((s, c) => s + (c.spend || 0), 0);
+    const totVal = list.reduce((s, c) => s + (c.conv_value || 0), 0);
+    const totConv = list.reduce((s, c) => s + (c.conversions || 0), 0);
+
+    root.innerHTML = `
+      <div class="stack">
+        <div class="grid-4">
+          <div class="kpi-card"><div class="kpi-label">筛选系列数</div><div class="kpi-val">${list.length}</div><div class="kpi-sub">启用中 ${list.filter(c => c.status === 'ENABLED').length} 个</div></div>
+          <div class="kpi-card"><div class="kpi-label">12月MTD 合计花费</div><div class="kpi-val">${A.fmtUsd(totSp)}</div><div class="kpi-sub">平均日花 ${A.fmtUsd(totSp / 28)}</div></div>
+          <div class="kpi-card"><div class="kpi-label">12月MTD 转化价值</div><div class="kpi-val">${A.fmtUsd(totVal)}</div><div class="kpi-sub">转化数 ${A.fmtNum(totConv, 1)}</div></div>
+          <div class="kpi-card"><div class="kpi-label">加权 ROAS / CPA</div><div class="kpi-val">${A.fmtRoas(totSp > 0 ? totVal / totSp : 0)}</div><div class="kpi-sub">CPA ${totConv > 0 ? A.fmtUsd(totSp / totConv) : '—'}</div></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div><h2 class="panel-title">Google Ads 全量广告系列管理（点击任意系列查看 12 月逐日趋势）</h2><div class="panel-sub">含 12 月 MTD vs 11 月日均花费增幅、当前日预算、ROAS 变化与近期操作频次</div></div>
+            <div class="panel-tools">
+              <input id="gCampQ" class="input input-xs" style="width:180px" placeholder="搜索系列名称..." value="${A.esc(ui.campQ)}" />
+              <select id="gCampCh" class="input input-xs">${channels.map(ch => `<option value="${ch}" ${ui.campCh === ch ? 'selected' : ''}>${ch === 'ALL' ? '全部类型' : ch}</option>`).join('')}</select>
+              <select id="gCampSt" class="input input-xs">
+                <option value="ALL" ${ui.campStatus === 'ALL' ? 'selected' : ''}>全部状态</option>
+                <option value="ENABLED" ${ui.campStatus === 'ENABLED' ? 'selected' : ''}>仅启用 ENABLED</option>
+                <option value="PAUSED" ${ui.campStatus === 'PAUSED' ? 'selected' : ''}>已暂停 PAUSED</option>
+              </select>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="dt">
+              <thead>
+                <tr>
+                  <th>广告系列</th>
+                  <th>类型</th>
+                  <th>状态</th>
+                  <th class="num">当前日预算</th>
+                  <th class="num">12月花费</th>
+                  <th class="num">日均环比11月</th>
+                  <th class="num">转化价值</th>
+                  <th class="num">12月 ROAS</th>
+                  <th class="num">11月 ROAS</th>
+                  <th class="num">CPA</th>
+                  <th class="num">CTR / CPC</th>
+                  <th class="num">变更次数</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${list.map(c => {
+                  const roasCls = c.roas >= state.cfg.googleTargetRoas ? 'pos' : c.roas < 3.0 && c.spend >= 300 ? 'neg' : '';
+                  return `<tr class="clickable" data-gcamp="${A.esc(c.id)}">
+                    <td style="max-width:300px"><strong class="trunc" style="display:block">${A.esc(c.name)}</strong><div class="muted mono" style="font-size:10.5px">${A.esc(c.bidding)}</div></td>
+                    <td><span class="pill pill-neutral">${A.esc(c.channel)}</span></td>
+                    <td><span class="pill ${c.status === 'ENABLED' ? 'pill-pos' : 'pill-neutral'}">${A.esc(c.status)}</span></td>
+                    <td class="num">${c.daily_budget != null ? A.fmtUsd(c.daily_budget) : '—'}</td>
+                    <td class="num"><strong>${A.fmtUsd(c.spend)}</strong></td>
+                    <td class="num">${c.spend_mom_pct != null ? `<span class="delta ${c.spend_mom_pct >= 0 ? 'up' : 'down'}">${c.spend_mom_pct > 0 ? '+' : ''}${c.spend_mom_pct.toFixed(0)}%</span>` : '—'}</td>
+                    <td class="num">${A.fmtUsd(c.conv_value)}</td>
+                    <td class="num ${roasCls}"><strong>${A.fmtRoas(c.roas)}</strong></td>
+                    <td class="num muted">${c.nov_roas != null ? A.fmtRoas(c.nov_roas) : '—'}</td>
+                    <td class="num">${c.cpa != null ? A.fmtUsd(c.cpa) : '—'}</td>
+                    <td class="num">${A.fmtPct(c.ctr, 2)} / ${A.fmtUsd(c.cpc, 2)}</td>
+                    <td class="num">${c.changes > 0 ? `<span class="pill pill-info">${c.changes}次</span>` : '0'}</td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+
+    root.querySelector('#gCampQ')?.addEventListener('input', e => { ui.campQ = e.target.value; renderCampaigns(root, state); });
+    root.querySelector('#gCampCh')?.addEventListener('change', e => { ui.campCh = e.target.value; renderCampaigns(root, state); });
+    root.querySelector('#gCampSt')?.addEventListener('change', e => { ui.campStatus = e.target.value; renderCampaigns(root, state); });
+    root.querySelectorAll('[data-gcamp]').forEach(tr => tr.addEventListener('click', () => {
+      const c = camps.find(x => x.id === tr.dataset.gcamp);
+      if (!c) return;
+      A.openModal(
+        c.name,
+        `${c.channel} · ${c.status} · 出价策略 ${c.bidding} · 当前日预算 ${c.daily_budget != null ? A.fmtUsd(c.daily_budget) : '未知'}`,
+        `<div class="stack">
+          <div class="grid-4">
+            <div class="kpi-card"><div class="kpi-label">12月MTD花费</div><div class="kpi-val">${A.fmtUsd(c.spend)}</div></div>
+            <div class="kpi-card"><div class="kpi-label">12月MTD ROAS</div><div class="kpi-val">${A.fmtRoas(c.roas)}</div></div>
+            <div class="kpi-card"><div class="kpi-label">11月整月花费</div><div class="kpi-val">${A.fmtUsd(c.nov_spend)}</div></div>
+            <div class="kpi-card"><div class="kpi-label">11月整月 ROAS</div><div class="kpi-val">${c.nov_roas != null ? A.fmtRoas(c.nov_roas) : '—'}</div></div>
+          </div>
+          <div id="gCampModalChart" class="chart-box"></div>
+        </div>`,
+        () => {
+          const d = c.daily || [];
+          DellaCharts.renderTrend('gCampModalChart', {
+            dates: d.map(x => x[0]),
+            bars: [{ name: '日花费', data: d.map(x => x[1]), color: '#1a73e8' }],
+            lines: [{ name: '日 ROAS', data: d.map(x => x[1] > 0 ? Number((x[2] / x[1]).toFixed(2)) : 0), color: '#059669', yAxisIndex: 1 }],
+            leftFmt: '$', rightFmt: 'x',
+          });
+        }
+      );
+    }));
+  }
+
+  /* ---------- 03. PMax 深度分析 ---------- */
+  function renderPMax(root, state) {
+    const A = DellaApp;
+    const pm = state.data.google.pmax || {};
+    const ags = pm.asset_groups || [];
+    const auds = pm.audiences || [];
+    const themes = pm.search_themes || [];
+    const demo = pm.ga4_demo || [];
+    const totSp = ags.reduce((s, x) => s + (x.spend || 0), 0);
+    const totVal = ags.reduce((s, x) => s + (x.conv_value || 0), 0);
+
+    root.innerHTML = `
+      <div class="stack">
+        <div class="grid-4">
+          <div class="kpi-card"><div class="kpi-label">PMax 素材资源组</div><div class="kpi-val">${ags.length}</div><div class="kpi-sub">100% 与 PMax 系列真实花费对齐</div></div>
+          <div class="kpi-card"><div class="kpi-label">PMax 12月总花费</div><div class="kpi-val">${A.fmtUsd(totSp)}</div><div class="kpi-sub">转化价值 ${A.fmtUsd(totVal)}</div></div>
+          <div class="kpi-card"><div class="kpi-label">PMax 综合 ROAS</div><div class="kpi-val">${A.fmtRoas(totSp > 0 ? totVal / totSp : 0)}</div><div class="kpi-sub">优秀素材组数 ${ags.filter(x => x.ad_strength === 'EXCELLENT' || x.ad_strength === 'GOOD').length}</div></div>
+          <div class="kpi-card"><div class="kpi-label">受众与搜索洞察</div><div class="kpi-val">${auds.length} / ${themes.length}</div><div class="kpi-sub">近28天热门受众 / PMax搜索主题</div></div>
+        </div>
+
+        <!-- Asset Groups Table -->
+        <div class="panel">
+          <div class="panel-head">
+            <div><h2 class="panel-title">① PMax 素材资源组表现（Asset Group Summary · 12月MTD）</h2><div class="panel-sub">定位高消耗但广告效力偏弱（POOR/AVERAGE）或 ROAS 偏低的资源组</div></div>
+          </div>
+          <div class="table-wrap">
+            <table class="dt">
+              <thead>
+                <tr><th>所属 PMax 系列</th><th>素材资源组</th><th>效力评级</th><th class="num">花费</th><th class="num">曝光</th><th class="num">点击 / CTR</th><th class="num">转化</th><th class="num">ROAS</th><th class="num">CPA</th><th>主落地页</th></tr>
+              </thead>
+              <tbody>
+                ${ags.map(g => {
+                  const sCls = g.ad_strength === 'EXCELLENT' || g.ad_strength === 'GOOD' ? 'pill-pos' : g.ad_strength === 'POOR' ? 'pill-neg' : 'pill-warn';
+                  return `<tr>
+                    <td style="max-width:240px"><span class="trunc" style="display:block">${A.esc(g.campaign_name)}</span></td>
+                    <td><strong>${A.esc(g.group_name)}</strong></td>
+                    <td><span class="pill ${sCls}">${A.esc(g.ad_strength)}</span></td>
+                    <td class="num"><strong>${A.fmtUsd(g.spend)}</strong></td>
+                    <td class="num">${A.fmtNum(g.impressions)}</td>
+                    <td class="num">${A.fmtNum(g.clicks)} (${A.fmtPct(g.ctr, 2)})</td>
+                    <td class="num">${A.fmtNum(g.conversions, 1)}</td>
+                    <td class="num"><strong>${A.fmtRoas(g.roas)}</strong></td>
+                    <td class="num">${g.cpa != null ? A.fmtUsd(g.cpa) : '—'}</td>
+                    <td class="mono" style="max-width:190px"><span class="trunc" style="display:block">${A.esc((g.url || '').replace(/^https?:\/\/[^/]+/, '') || '/')}</span></td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Audience Insights + Search Themes -->
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-head">
+              <div><h2 class="panel-title">② PMax 热门受众洞察（近 28 天点击占比与亲和指数）</h2><div class="panel-sub">Google Ads Insights 原生受众细分 · 高 Index 群体可用于独立再建受众信号</div></div>
+            </div>
+            <div class="panel-body"><div id="gPmaxAudChart" class="chart-box"></div></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div><h2 class="panel-title">③ PMax 搜索主题洞察（Search Insights Top 24）</h2><div class="panel-sub">拆解黑盒 PMax 实际吃到的消费者搜索主题与品牌/非品牌结构</div></div>
+            </div>
+            <div class="table-wrap" style="max-height:360px;overflow-y:auto">
+              <table class="dt">
+                <thead><tr><th>搜索主题</th><th>词类</th><th class="num">曝光</th><th class="num">点击</th><th class="num">转化</th><th class="num">转化价值</th></tr></thead>
+                <tbody>
+                  ${themes.map(t => `<tr>
+                    <td><strong>${A.esc(t.theme)}</strong></td>
+                    <td><span class="pill ${t.intent === '品牌词' ? 'pill-info' : t.intent === '竞品词' ? 'pill-warn' : 'pill-neutral'}">${A.esc(t.intent)}</span></td>
+                    <td class="num">${A.fmtNum(t.impressions)}</td>
+                    <td class="num">${A.fmtNum(t.clicks)}</td>
+                    <td class="num">${A.fmtNum(t.conversions, 1)}</td>
+                    <td class="num"><strong>${A.fmtUsd(t.conv_value)}</strong></td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        ${demo.length ? `
+        <div class="panel">
+          <div class="panel-head"><div><h2 class="panel-title">④ GA4 PMax 站内人口画像（Age × Gender · Rolling 30D）</h2></div></div>
+          <div class="table-wrap">
+            <table class="dt">
+              <thead><tr><th>年龄段</th><th>性别</th><th class="num">会话数</th><th class="num">加购</th><th class="num">购买</th><th class="num">收入</th></tr></thead>
+              <tbody>
+                ${demo.slice(0, 14).map(d => `<tr>
+                  <td><strong>${A.esc(d.age)}</strong></td><td>${A.esc(d.gender)}</td>
+                  <td class="num">${A.fmtNum(d.sessions)}</td><td class="num">${A.fmtNum(d.atc)}</td>
+                  <td class="num">${A.fmtNum(d.purchases)}</td><td class="num"><strong>${A.fmtUsd(d.revenue)}</strong></td>
+                </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>` : ''}
+      </div>
+    `;
+
+    const topAud = auds.slice(0, 12);
+    DellaCharts.renderHBar('gPmaxAudChart', {
+      labels: topAud.map(x => x.segment),
+      values: topAud.map(x => x.share_pct),
+      color: '#1a73e8',
+      unit: '%',
+    });
+  }
+
+  /* ---------- 04. 商品投放（SKU花费、转化、盈利能力） ---------- */
+  function renderProducts(root, state) {
+    const A = DellaApp;
+    const P = state.data.google.products || {};
+    const cats = P.categories || [];
+    const items = (P.items || []).filter(x => {
+      if (ui.prodStatus !== 'ALL' && x.status !== ui.prodStatus) return false;
+      if (ui.prodQ && !(x.sku_id + ' ' + x.title + ' ' + x.category).toLowerCase().includes(ui.prodQ.toLowerCase())) return false;
+      return true;
+    });
+    const statuses = ['ALL', ...Array.from(new Set((P.items || []).map(x => x.status)))];
+
+    root.innerHTML = `
+      <div class="stack">
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-head"><div><h2 class="panel-title">商品品类花费与转化收入（12月MTD）</h2><div class="panel-sub">Shopping & PMax 商品 Feed 分品类投放结构</div></div></div>
+            <div class="panel-body"><div id="gProdCatChart" class="chart-box"></div></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><div><h2 class="panel-title">各品类投放效率汇总</h2></div></div>
+            <div class="table-wrap">
+              <table class="dt">
+                <thead><tr><th>品类</th><th class="num">在投SKU数</th><th class="num">花费</th><th class="num">转化收入</th><th class="num">转化数</th><th class="num">ROAS</th></tr></thead>
+                <tbody>
+                  ${cats.map(c => `<tr>
+                    <td><strong>${A.esc(c.category)}</strong></td><td class="num">${c.sku_count}</td>
+                    <td class="num"><strong>${A.fmtUsd(c.spend)}</strong></td><td class="num">${A.fmtUsd(c.rev)}</td>
+                    <td class="num">${A.fmtNum(c.conv, 1)}</td><td class="num"><strong>${A.fmtRoas(c.roas)}</strong></td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div><h2 class="panel-title">SKU 商品级投放盈利明细（已关联 Base44 / 成本表盈亏平衡 ROAS）</h2><div class="panel-sub">含近 7 天实投 Top 60 SKU 及 12 月 MTD 头部盈亏商品，一键跳转四象限看完整成本瀑布</div></div>
+            <div class="panel-tools">
+              <input id="gProdQ" class="input input-xs" style="width:180px" placeholder="搜索 SKU 或商品名..." value="${A.esc(ui.prodQ)}" />
+              <select id="gProdSt" class="input input-xs">${statuses.map(s => `<option value="${A.esc(s)}" ${ui.prodStatus === s ? 'selected' : ''}>${s === 'ALL' ? '全部状态' : A.esc(s)}</option>`).join('')}</select>
+              <button class="btn btn-sm btn-primary" onclick="DellaApp.nav('overview','sku_quad')">打开 SKU 四象限矩阵 →</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="dt">
+              <thead>
+                <tr><th>SKU</th><th>商品名称</th><th>窗口</th><th class="num">花费</th><th class="num">转化收入</th><th class="num">实际 ROAS</th><th class="num">保本 ROAS</th><th class="num">估算广告后利润</th><th>状态诊断</th></tr>
+              </thead>
+              <tbody>
+                ${items.map(x => {
+                  const bad = x.status.includes('止损') || x.status.includes('低于');
+                  const good = x.status.includes('盈利') || x.status.includes('持续');
+                  return `<tr>
+                    <td class="mono"><strong>${A.esc(x.sku_id)}</strong></td>
+                    <td style="max-width:260px"><span class="trunc" style="display:block">${A.esc(x.title)}</span></td>
+                    <td><span class="pill pill-neutral">${A.esc(x.window || '近7天')}</span></td>
+                    <td class="num"><strong>${A.fmtUsd(x.spend)}</strong></td>
+                    <td class="num">${A.fmtUsd(x.rev)}</td>
+                    <td class="num ${bad ? 'neg' : good ? 'pos' : ''}"><strong>${A.fmtRoas(x.roas)}</strong></td>
+                    <td class="num muted">${x.break_even_roas ? A.fmtRoas(x.break_even_roas) : '—'}</td>
+                    <td class="num ${(x.est_profit || 0) >= 0 ? 'pos' : 'neg'}"><strong>${x.est_profit != null ? (x.est_profit >= 0 ? '+' : '') + A.fmtUsd(x.est_profit) : '—'}</strong></td>
+                    <td><span class="pill ${good ? 'pill-pos' : bad ? 'pill-neg' : 'pill-warn'}">${A.esc(x.status)}</span></td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+
+    DellaCharts.renderHBar('gProdCatChart', {
+      labels: cats.map(c => c.category),
+      values: cats.map(c => c.spend),
+      color: '#1a73e8',
+      unit: '$',
+    });
+
+    root.querySelector('#gProdQ')?.addEventListener('input', e => { ui.prodQ = e.target.value; renderProducts(root, state); });
+    root.querySelector('#gProdSt')?.addEventListener('change', e => { ui.prodStatus = e.target.value; renderProducts(root, state); });
+  }
+
+  /* ---------- 05. 搜索词分析（品牌词 / 非品牌词 / 高花费无转化词 / 关键词质量分） ---------- */
+  function renderSearchTerms(root, state) {
+    const A = DellaApp;
+    const S = state.data.google.search || {};
+    const terms = S.terms || [];
+    const waste = S.waste || [];
+    const kws = S.keywords || [];
+    const intents = S.intents || [];
+
+    const byType = ['品牌词', '非品牌核心词', '竞品词'].map(tp => {
+      const arr = terms.filter(x => x.type === tp);
+      const sp = arr.reduce((s, x) => s + (x.spend || 0), 0);
+      const val = arr.reduce((s, x) => s + (x.conv_value || 0), 0);
+      const conv = arr.reduce((s, x) => s + (x.conversions || 0), 0);
+      return { tp, cnt: arr.length, sp, val, conv, roas: sp > 0 ? val / sp : 0 };
+    });
+    const wasteTotal = waste.reduce((s, x) => s + (x.spend || 0), 0);
+
+    const fTerms = terms.filter(x => (ui.stType === 'ALL' || x.type === ui.stType) && (!ui.stQ || x.term.toLowerCase().includes(ui.stQ.toLowerCase())));
+
+    root.innerHTML = `
+      <div class="stack">
+        <div class="grid-4">
+          ${byType.map(b => `
+            <div class="kpi-card">
+              <div class="kpi-label"><span>${b.tp}</span><span class="pill pill-neutral">${b.cnt} 词</span></div>
+              <div class="kpi-val">${A.fmtUsd(b.sp)}</div>
+              <div class="kpi-sub">ROAS <b>${A.fmtRoas(b.roas)}</b> · 转化 ${A.fmtNum(b.conv, 1)}</div>
+            </div>
+          `).join('')}
+          <div class="kpi-card" style="border-color:var(--neg-border)">
+            <div class="kpi-label"><span class="neg">高花费零转化浪费词</span><span class="pill pill-neg">${waste.length} 词</span></div>
+            <div class="kpi-val neg">${A.fmtUsd(wasteTotal)}</div>
+            <div class="kpi-sub">建议立即审核并添加否定词</div>
+          </div>
+        </div>
+
+        <!-- Intent Clusters -->
+        ${intents.length ? `
+        <div class="panel">
+          <div class="panel-head"><div><h2 class="panel-title">消费者搜索需求意图聚类（12月MTD）</h2><div class="panel-sub">看懂 DELLA 消费者带着什么具体诉求进站</div></div></div>
+          <div class="panel-body">
+            <div class="grid-3">
+              ${intents.map(it => `
+                <div class="kpi-card">
+                  <div class="kpi-label"><strong>${A.esc(it.label)}</strong><span class="pill pill-info">${it.term_cnt} 词</span></div>
+                  <div style="display:flex;justify-content:space-between;align-items:baseline;margin:6px 0">
+                    <span style="font-size:17px;font-weight:700">${A.fmtUsd(it.spend)}</span>
+                    <span class="pos" style="font-weight:700">ROAS ${A.fmtRoas(it.roas)}</span>
+                  </div>
+                  <div class="muted" style="font-size:11.5px">${A.esc(it.desc)}</div>
+                  ${it.examples ? `<div class="mono muted" style="font-size:11px;margin-top:4px">${A.esc(it.examples)}</div>` : ''}
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>` : ''}
+
+        <!-- Sub-tabs: Search Terms / Waste Audit / Keywords -->
+        <div class="panel">
+          <div class="panel-head">
+            <div class="seg-tabs">
+              <button class="seg-tab ${ui.stTab === 'terms' ? 'active' : ''}" data-sttab="terms">全部搜索词 (${terms.length})</button>
+              <button class="seg-tab ${ui.stTab === 'waste' ? 'active' : ''}" data-sttab="waste">高花费零转化止损 (${waste.length})</button>
+              <button class="seg-tab ${ui.stTab === 'keywords' ? 'active' : ''}" data-sttab="keywords">投放关键词质量分与 IS (${kws.length})</button>
+            </div>
+            <div class="panel-tools">
+              ${ui.stTab === 'terms' ? `
+                <input id="gStQ" class="input input-xs" style="width:170px" placeholder="搜索词..." value="${A.esc(ui.stQ)}" />
+                <select id="gStType" class="input input-xs">
+                  <option value="ALL" ${ui.stType === 'ALL' ? 'selected' : ''}>全部词类</option>
+                  <option value="品牌词" ${ui.stType === '品牌词' ? 'selected' : ''}>品牌词</option>
+                  <option value="非品牌核心词" ${ui.stType === '非品牌核心词' ? 'selected' : ''}>非品牌核心词</option>
+                  <option value="竞品词" ${ui.stType === '竞品词' ? 'selected' : ''}>竞品词</option>
+                </select>
+              ` : ''}
+              ${ui.stTab === 'waste' ? `<button id="btnCopyNeg" class="btn btn-sm btn-primary">复制高浪费词清单（用于否词）</button>` : ''}
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            ${ui.stTab === 'terms' ? `
+              <table class="dt">
+                <thead><tr><th>搜索词</th><th>分类</th><th>渠道</th><th class="num">花费</th><th class="num">曝光</th><th class="num">点击 / CTR</th><th class="num">转化</th><th class="num">转化价值</th><th class="num">ROAS</th><th class="num">CPA</th></tr></thead>
+                <tbody>
+                  ${fTerms.map(t => `<tr>
+                    <td><strong>${A.esc(t.term)}</strong></td>
+                    <td><span class="pill ${t.type === '品牌词' ? 'pill-info' : t.type === '竞品词' ? 'pill-warn' : 'pill-neutral'}">${A.esc(t.type)}</span></td>
+                    <td class="muted">${A.esc(t.channels)}</td>
+                    <td class="num"><strong>${A.fmtUsd(t.spend)}</strong></td>
+                    <td class="num">${A.fmtNum(t.impressions)}</td>
+                    <td class="num">${A.fmtNum(t.clicks)} (${A.fmtPct(t.ctr, 1)})</td>
+                    <td class="num">${A.fmtNum(t.conversions, 1)}</td>
+                    <td class="num">${A.fmtUsd(t.conv_value)}</td>
+                    <td class="num ${t.roas >= 5 ? 'pos' : t.roas < 2 ? 'neg' : ''}"><strong>${A.fmtRoas(t.roas)}</strong></td>
+                    <td class="num">${t.cpa != null ? A.fmtUsd(t.cpa) : '—'}</td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            ` : ui.stTab === 'waste' ? `
+              <table class="dt">
+                <thead><tr><th>高花费零转化搜索词</th><th>分类</th><th>触发广告系列</th><th class="num">浪费花费</th><th class="num">点击</th><th class="num">CPC</th><th class="num">曝光</th><th>窗口</th></tr></thead>
+                <tbody>
+                  ${waste.map(w => `<tr>
+                    <td><strong class="neg">${A.esc(w.term)}</strong></td>
+                    <td><span class="pill pill-neutral">${A.esc(w.type)}</span></td>
+                    <td style="max-width:260px"><span class="trunc" style="display:block">${A.esc(w.campaign)}</span></td>
+                    <td class="num neg"><strong>${A.fmtUsd(w.spend)}</strong></td>
+                    <td class="num">${A.fmtNum(w.clicks)}</td>
+                    <td class="num">${A.fmtUsd(w.cpc, 2)}</td>
+                    <td class="num">${A.fmtNum(w.impressions)}</td>
+                    <td><span class="pill pill-neg">${A.esc(w.window)}</span></td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            ` : `
+              <table class="dt">
+                <thead><tr><th>关键词</th><th>匹配</th><th>系列</th><th class="num">质量分</th><th class="num">花费</th><th class="num">ROAS</th><th class="num">Search IS</th><th class="num">页首展示%</th><th class="num">排名损失 IS</th></tr></thead>
+                <tbody>
+                  ${kws.map(k => `<tr>
+                    <td><strong>${A.esc(k.keyword)}</strong></td>
+                    <td><span class="pill pill-neutral">${A.esc(k.match_type)}</span></td>
+                    <td style="max-width:220px"><span class="trunc" style="display:block">${A.esc(k.campaign)}</span></td>
+                    <td class="num">${k.qs != null ? `<span class="pill ${k.qs >= 7 ? 'pill-pos' : k.qs <= 4 ? 'pill-neg' : 'pill-warn'}">${k.qs}/10</span>` : '—'}</td>
+                    <td class="num"><strong>${A.fmtUsd(k.spend)}</strong></td>
+                    <td class="num"><strong>${A.fmtRoas(k.roas)}</strong></td>
+                    <td class="num">${k.search_is != null ? A.fmtPct(k.search_is, 1) : '—'}</td>
+                    <td class="num">${k.top_pct != null ? A.fmtPct(k.top_pct, 1) : '—'}</td>
+                    <td class="num ${k.rank_lost_is > 30 ? 'neg' : ''}">${k.rank_lost_is != null ? A.fmtPct(k.rank_lost_is, 1) : '—'}</td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            `}
+          </div>
+        </div>
+      </div>
+    `;
+
+    root.querySelectorAll('[data-sttab]').forEach(b => b.addEventListener('click', () => { ui.stTab = b.dataset.sttab; renderSearchTerms(root, state); }));
+    root.querySelector('#gStQ')?.addEventListener('input', e => { ui.stQ = e.target.value; renderSearchTerms(root, state); });
+    root.querySelector('#gStType')?.addEventListener('change', e => { ui.stType = e.target.value; renderSearchTerms(root, state); });
+    root.querySelector('#btnCopyNeg')?.addEventListener('click', () => {
+      const txt = waste.map(w => w.term).join('\n');
+      navigator.clipboard?.writeText(txt).then(() => A.toast(`已复制 ${waste.length} 个零转化搜索词，可直接粘贴到 Google Ads 否词列表`));
+    });
+  }
+
+  /* ---------- 06. Feed 与 GMC 价格分析 ---------- */
+  function renderFeed(root, state) {
+    const A = DellaApp;
+    const F = state.data.google.feed || {};
+    const dist = F.position_dist || {};
+    const items = (F.items || []).filter(it => ui.feedPos === 'ALL' || it.position === ui.feedPos);
+
+    root.innerHTML = `
+      <div class="stack">
+        <div class="grid-4">
+          <div class="kpi-card">
+            <div class="kpi-label">Shopify 在售商品 / Feed 覆盖率</div>
+            <div class="kpi-val">${A.fmtPct(F.coverage_pct, 1)}</div>
+            <div class="kpi-sub">活跃投放 ${F.served_shopping_skus} / Shopify 在售 ${F.shopify_active_products} 款</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">GMC 价格竞争力监控 SKU</div>
+            <div class="kpi-val">${F.gmc_priced_skus}</div>
+            <div class="kpi-sub">GMC ID: ${A.esc(F.merchant_id)} · ${A.esc(F.report_date)}</div>
+          </div>
+          <div class="kpi-card" style="border-color:var(--warn-border)">
+            <div class="kpi-label"><span class="warn">高于市场基准价（曝光受限风险）</span></div>
+            <div class="kpi-val warn">${dist.ABOVE_BENCHMARK || 0} 款</div>
+            <div class="kpi-sub">持平 ${dist.AT_BENCHMARK || 0} 款 · 低于基准（优势） ${dist.BELOW_BENCHMARK || 0} 款</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">近期竞品降价事件监控</div>
+            <div class="kpi-val">${(F.price_drops || []).length} 起</div>
+            <div class="kpi-sub">覆盖 MrCool / Costway / Senville 等</div>
+          </div>
+        </div>
+
+        <div class="callout warn">
+          <strong>Feed 覆盖与曝光不足诊断：</strong>
+          Shopify 在售商品共 <b>${F.shopify_active_products}</b> 款（含配件与多变体），当前 Google Shopping/PMax 有实际曝光记录约 <b>${F.served_shopping_skus}</b> 款；GMC <b>${dist.ABOVE_BENCHMARK || 0}</b> 款商品售价高于市场基准价，易导致 Shopping 竞价展示份额下降或「僵尸商品」零曝光。注：实时商品拒登原因明细需在 GMC 后台核对诊断页。
+        </div>
+
+        <div class="grid-2">
+          <!-- Keyword SERP benchmark -->
+          <div class="panel">
+            <div class="panel-head"><div><h2 class="panel-title">核心大词 Google Shopping SERP 价格定位</h2><div class="panel-sub">对比 DELLA 最低价与市场中位价、均价及排名</div></div></div>
+            <div class="table-wrap">
+              <table class="dt">
+                <thead><tr><th>核心大词</th><th class="num">DELLA 最佳排名</th><th class="num">DELLA 最低价</th><th class="num">市场中位价</th><th class="num">市场最低价</th><th class="num">降价竞品</th></tr></thead>
+                <tbody>
+                  ${(F.keyword_serp || []).map(k => `<tr>
+                    <td><strong>${A.esc(k.keyword)}</strong></td>
+                    <td class="num">${k.own_rank != null ? '#' + k.own_rank : '未进前页'}</td>
+                    <td class="num"><strong>${A.fmtUsd(k.own_min)}</strong></td>
+                    <td class="num">${A.fmtUsd(k.mkt_med)}</td>
+                    <td class="num muted">${A.fmtUsd(k.mkt_min)}</td>
+                    <td class="num">${k.price_drops > 0 ? `<span class="pill pill-warn">${k.price_drops}款降价</span>` : '0'}</td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Recent competitor price drops -->
+          <div class="panel">
+            <div class="panel-head"><div><h2 class="panel-title">近 24h 竞品 Shopping 降价预警</h2><div class="panel-sub">及时识别竞品促销对 DELLA Shopping CTR/CVR 的冲击</div></div></div>
+            <div class="table-wrap">
+              <table class="dt">
+                <thead><tr><th>竞品</th><th>商品</th><th class="num">原价</th><th class="num">现价</th><th class="num">跌幅</th></tr></thead>
+                <tbody>
+                  ${(F.price_drops || []).map(d => `<tr>
+                    <td><strong>${A.esc(d.competitor || '竞品')}</strong></td>
+                    <td style="max-width:220px"><span class="trunc" style="display:block">${A.esc(d.title)}</span></td>
+                    <td class="num muted">${A.fmtUsd(d.prev_price)}</td>
+                    <td class="num"><strong>${A.fmtUsd(d.price)}</strong></td>
+                    <td class="num neg"><strong>${d.drop_pct != null ? d.drop_pct.toFixed(1) + '%' : '—'}</strong></td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- GMC Competitiveness Items -->
+        <div class="panel">
+          <div class="panel-head">
+            <div><h2 class="panel-title">GMC 商品价格竞争力明细（${items.length} 款）</h2></div>
+            <div class="panel-tools">
+              <div class="seg-tabs">
+                <button class="seg-tab ${ui.feedPos === 'ALL' ? 'active' : ''}" data-fpos="ALL">全部</button>
+                <button class="seg-tab ${ui.feedPos === 'ABOVE_BENCHMARK' ? 'active' : ''}" data-fpos="ABOVE_BENCHMARK">高于基准 (${dist.ABOVE_BENCHMARK || 0})</button>
+                <button class="seg-tab ${ui.feedPos === 'AT_BENCHMARK' ? 'active' : ''}" data-fpos="AT_BENCHMARK">持平 (${dist.AT_BENCHMARK || 0})</button>
+                <button class="seg-tab ${ui.feedPos === 'BELOW_BENCHMARK' ? 'active' : ''}" data-fpos="BELOW_BENCHMARK">低于基准 (${dist.BELOW_BENCHMARK || 0})</button>
+              </div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="dt">
+              <thead><tr><th>Offer ID</th><th>商品标题</th><th class="num">DELLA 报价</th><th class="num">GMC 基准价</th><th class="num">价差 %</th><th>价格定位</th></tr></thead>
+              <tbody>
+                ${items.slice(0, 60).map(it => {
+                  const pCls = it.position === 'BELOW_BENCHMARK' ? 'pill-pos' : it.position === 'ABOVE_BENCHMARK' ? 'pill-neg' : 'pill-neutral';
+                  return `<tr>
+                    <td class="mono">${A.esc(it.offer_id)}</td>
+                    <td style="max-width:340px"><span class="trunc" style="display:block">${A.esc(it.title)}</span></td>
+                    <td class="num"><strong>${A.fmtUsd(it.price, 2)}</strong></td>
+                    <td class="num">${A.fmtUsd(it.benchmark, 2)}</td>
+                    <td class="num ${(it.diff_pct || 0) > 5 ? 'neg' : (it.diff_pct || 0) < -3 ? 'pos' : ''}">${it.diff_pct != null ? (it.diff_pct > 0 ? '+' : '') + it.diff_pct.toFixed(1) + '%' : '—'}</td>
+                    <td><span class="pill ${pCls}">${A.esc(it.position)}</span></td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+
+    root.querySelectorAll('[data-fpos]').forEach(b => b.addEventListener('click', () => { ui.feedPos = b.dataset.fpos; renderFeed(root, state); }));
+  }
+
+  /* ---------- 07. 地区与天气分析（美国51州 × NOAA气温/HDD/CDD） ---------- */
+  function renderGeoWeather(root, state) {
+    const A = DellaApp;
+    const geo = state.data.google.geo || {};
+    const states = geo.states || [];
+    const fc = geo.weather_forecast || [];
+    const top15 = states.slice(0, 15);
+
+    root.innerHTML = `
+      <div class="stack">
+        <!-- Forecast Strip -->
+        ${fc.length ? `
+        <div class="panel">
+          <div class="panel-head"><div><h2 class="panel-title">DELLA 订单加权全美气温未来预报（T+0 ~ T+3 · NOAA/Open-Meteo）</h2><div class="panel-sub">冬季重点关注 HDD65 采暖需求走高与寒潮州（Heat Pump 刚需上升）</div></div></div>
+          <div class="panel-body">
+            <div class="grid-4">
+              ${fc.map(d => `
+                <div class="kpi-card">
+                  <div class="kpi-label"><span>${A.esc(d.day)}</span><span class="pill ${(d.anom_f || 0) < -3 ? 'pill-info' : (d.anom_f || 0) > 3 ? 'pill-warn' : 'pill-neutral'}">距平 ${d.anom_f != null ? (d.anom_f > 0 ? '+' : '') + d.anom_f + '°F' : '—'}</span></div>
+                  <div class="kpi-val">${d.tavg_f != null ? d.tavg_f.toFixed(1) + '°F' : '—'}</div>
+                  <div class="kpi-sub">HDD65 采暖指数 <b>${d.hdd ?? '—'}</b> · CDD ${d.cdd ?? 0}</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>` : ''}
+
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-head"><div><h2 class="panel-title">Top 15 州 Google Ads 花费 vs 独立站净销售额</h2><div class="panel-sub">近 3 周 Google 分州花费与 12 月 MTD Shopify 收货州净销售对照</div></div></div>
+            <div class="panel-body"><div id="gGeoBar" class="chart-box tall"></div></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><div><h2 class="panel-title">12 月全美加权气温 × 独立站销售额联动走势</h2><div class="panel-sub">验证降温/寒潮对 DELLA 热泵空调需求的滞后拉动效应</div></div></div>
+            <div class="panel-body"><div id="gGeoWxTrend" class="chart-box tall"></div></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><div><h2 class="panel-title">美国 50 州 + DC 投放成本、独立站转化与实测天气全景表</h2><div class="panel-sub">广告花费/ROAS 口径为近 3 周闭周（12-07 ~ 12-27），天气为近 7 天 NOAA 实测均温与 HDD65 累计值</div></div></div>
+          <div class="table-wrap">
+            <table class="dt">
+              <thead>
+                <tr>
+                  <th>州</th>
+                  <th class="num">Google 花费</th>
+                  <th class="num">Google 转化价值</th>
+                  <th class="num">Google ROAS</th>
+                  <th class="num">Google CPA</th>
+                  <th class="num">Shopify 12月净销</th>
+                  <th class="num">Shopify 订单</th>
+                  <th class="num">站内 CVR</th>
+                  <th class="num">近7日均温</th>
+                  <th class="num">较常年距平</th>
+                  <th class="num">7日 HDD65</th>
+                  <th>冷暖信号</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${states.map(s => {
+                  const sig = s.cold_streak >= 2 || (s.delta_normal_f != null && s.delta_normal_f <= -5)
+                    ? '<span class="pill pill-info">寒潮偏冷 · 制热刚需</span>'
+                    : (s.heat_streak >= 2 || (s.tavg_f != null && s.tavg_f >= 70))
+                      ? '<span class="pill pill-warn">温暖偏热 · 制冷需求</span>'
+                      : '<span class="pill pill-neutral">常态气温</span>';
+                  return `<tr>
+                    <td><strong>${A.esc(s.state)}</strong> <span class="muted">${A.esc(s.name)}</span></td>
+                    <td class="num"><strong>${A.fmtUsd(s.ad_spend)}</strong></td>
+                    <td class="num">${A.fmtUsd(s.ad_val)}</td>
+                    <td class="num ${s.ad_roas >= 5 ? 'pos' : s.ad_roas < 2.5 && s.ad_spend > 500 ? 'neg' : ''}"><strong>${A.fmtRoas(s.ad_roas)}</strong></td>
+                    <td class="num">${s.ad_cpa != null ? A.fmtUsd(s.ad_cpa) : '—'}</td>
+                    <td class="num"><strong>${A.fmtUsd(s.shop_sales)}</strong></td>
+                    <td class="num">${s.shop_orders}</td>
+                    <td class="num">${A.fmtPct(s.shop_cvr, 2)}</td>
+                    <td class="num">${s.tavg_f != null ? s.tavg_f.toFixed(1) + '°F' : '—'}</td>
+                    <td class="num ${(s.delta_normal_f || 0) < -3 ? 'pos' : ''}">${s.delta_normal_f != null ? (s.delta_normal_f > 0 ? '+' : '') + s.delta_normal_f.toFixed(1) + '°F' : '—'}</td>
+                    <td class="num">${s.hdd_7d != null ? Math.round(s.hdd_7d) : '—'}</td>
+                    <td>${sig}</td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+
+    DellaCharts.renderHBar('gGeoBar', {
+      labels: top15.map(s => `${s.state} ${s.name}`),
+      values: top15.map(s => s.ad_spend),
+      secondValues: top15.map(s => s.shop_sales),
+      secondName: 'Shopify 净销',
+      color: '#1a73e8',
+      secondColor: '#059669',
+      unit: '$',
+    });
+
+    const decRows = (state.data.daily || []).filter(r => r.d >= '2026-12-01' && r.wx_tavg != null);
+    DellaCharts.renderTrend('gGeoWxTrend', {
+      dates: decRows.map(r => r.d),
+      bars: [{ name: '独立站净销', data: decRows.map(r => r.net_sales), color: 'rgba(37, 99, 235, 0.28)' }],
+      lines: [
+        { name: '全美订单加权均温 (°F)', data: decRows.map(r => r.wx_tavg), color: '#d97706', yAxisIndex: 1 },
+        { name: 'HDD65 采暖需求', data: decRows.map(r => r.wx_hdd), color: '#0284c7', dashed: true, yAxisIndex: 1 },
+      ],
+      leftFmt: '$', rightFmt: 'n',
+    });
+  }
+
+  /* ---------- 08. 落地页站内行为分析 ---------- */
+  function renderLandingPages(root, state) {
+    const A = DellaApp;
+    const L = state.data.google.landing || {};
+    const groups = L.groups || [];
+    const pages = (L.pages || []).filter(p => {
+      if (ui.lpFilter === 'risk') return p.is_risk || (p.spend >= 300 && p.roas < 2.0);
+      if (ui.lpFilter === 'pdp') return p.path.includes('/products/');
+      return true;
+    });
+    const riskSpend = groups.filter(g => g.is_risk).reduce((s, g) => s + (g.spend || 0), 0);
+
+    root.innerHTML = `
+      <div class="stack">
+        <div class="grid-4">
+          ${groups.slice(0, 3).map(g => `
+            <div class="kpi-card">
+              <div class="kpi-label"><span>${A.esc(g.role)}</span><span class="pill pill-neutral">${g.page_cnt} 页</span></div>
+              <div class="kpi-val">${A.fmtUsd(g.spend)}</div>
+              <div class="kpi-sub">ROAS <b>${A.fmtRoas(g.roas)}</b> · 转化 ${A.fmtNum(g.conv, 1)}</div>
+            </div>
+          `).join('')}
+          <div class="kpi-card" style="border-color:var(--neg-border)">
+            <div class="kpi-label"><span class="neg">非转化/客服/博客跑偏花费</span></div>
+            <div class="kpi-val neg">${A.fmtUsd(riskSpend)}</div>
+            <div class="kpi-sub">建议在 PMax 关闭 Final URL Expansion 或加 URL 排除</div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div><h2 class="panel-title">Google Ads 去重落地页 × GA4 站内行为 × 售前咨询联动表（12月MTD）</h2><div class="panel-sub">一眼定位「广告点击贵、跳出率高、或售前选型/安装疑问集中导致转化卡顿」的落地页</div></div>
+            <div class="panel-tools">
+              <div class="seg-tabs">
+                <button class="seg-tab ${ui.lpFilter === 'ALL' ? 'active' : ''}" data-lpf="ALL">全部落地页 (${(L.pages || []).length})</button>
+                <button class="seg-tab ${ui.lpFilter === 'pdp' ? 'active' : ''}" data-lpf="pdp">仅商品页 PDP</button>
+                <button class="seg-tab ${ui.lpFilter === 'risk' ? 'active' : ''}" data-lpf="risk">低效 / 跑偏预警</button>
+              </div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="dt">
+              <thead>
+                <tr>
+                  <th>落地页路径</th>
+                  <th>渠道</th>
+                  <th class="num">去重花费</th>
+                  <th class="num">广告点击</th>
+                  <th class="num">ROAS</th>
+                  <th class="num">GA4 会话</th>
+                  <th class="num">GA4 跳出率</th>
+                  <th class="num">GA4 加购</th>
+                  <th class="num">售前咨询</th>
+                  <th class="num">安装视频播放</th>
+                  <th>诊断</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${pages.map(p => {
+                  const diag = p.is_risk
+                    ? '<span class="pill pill-neg">跑偏非转化页</span>'
+                    : p.roas < 2.5 && p.spend >= 400
+                      ? '<span class="pill pill-warn">低效需优化</span>'
+                      : (p.bounce_rate != null && p.bounce_rate > 65)
+                        ? '<span class="pill pill-warn">高跳出承接弱</span>'
+                        : '<span class="pill pill-pos">承接正常</span>';
+                  return `<tr>
+                    <td class="mono" style="max-width:270px"><strong class="trunc" style="display:block">${A.esc(p.path)}</strong></td>
+                    <td class="muted" style="font-size:11px">${A.esc(p.channels)}</td>
+                    <td class="num"><strong>${A.fmtUsd(p.spend)}</strong></td>
+                    <td class="num">${A.fmtNum(p.clicks)}</td>
+                    <td class="num ${p.roas >= 5 ? 'pos' : p.roas < 2.5 ? 'neg' : ''}"><strong>${A.fmtRoas(p.roas)}</strong></td>
+                    <td class="num">${p.ga4_sessions ? A.fmtNum(p.ga4_sessions) : '—'}</td>
+                    <td class="num ${(p.bounce_rate || 0) > 65 ? 'neg' : ''}">${p.bounce_rate != null ? A.fmtPct(p.bounce_rate, 1) : '—'}</td>
+                    <td class="num">${p.atc_events ? A.fmtNum(p.atc_events) : '—'}</td>
+                    <td class="num">${p.presale_q ? `<span class="pill pill-info">${p.presale_q}</span>` : '—'}</td>
+                    <td class="num">${p.install_vid || '—'}</td>
+                    <td>${diag}</td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+
+    root.querySelectorAll('[data-lpf]').forEach(b => b.addEventListener('click', () => { ui.lpFilter = b.dataset.lpf; renderLandingPages(root, state); }));
+  }
+
+  /* ---------- 09. 投放变更记录（调整预算、出价及结构后的效果复盘） ---------- */
+  function renderChanges(root, state) {
+    const A = DellaApp;
+    const C = state.data.google.changes || {};
+    const bdiffs = C.budget_diffs || [];
+    const events = C.events || [];
+    const withImpact = bdiffs.filter(x => x.impact);
+
+    root.innerHTML = `
+      <div class="stack">
+        <div class="grid-4">
+          <div class="kpi-card"><div class="kpi-label">近期操作审计事件</div><div class="kpi-val">${events.length}</div><div class="kpi-sub">11-25 ~ 12-29 美西时间</div></div>
+          <div class="kpi-card"><div class="kpi-label">预算调整记录</div><div class="kpi-val">${bdiffs.length}</div><div class="kpi-sub">其中 ${withImpact.length} 次已具前后 7 日对比</div></div>
+          <div class="kpi-card"><div class="kpi-label">调预算后 ROAS 提升</div><div class="kpi-val pos">${withImpact.filter(x => (x.impact.roas_delta || 0) > 0).length} 次</div><div class="kpi-sub">正向效果操作</div></div>
+          <div class="kpi-card"><div class="kpi-label">调预算后 ROAS 下滑</div><div class="kpi-val neg">${withImpact.filter(x => (x.impact.roas_delta || 0) < -0.5).length} 次</div><div class="kpi-sub">需警惕过快加预算或 tROAS 突变</div></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div class="seg-tabs">
+              <button class="seg-tab ${ui.chgTab === 'budget' ? 'active' : ''}" data-chgtab="budget">预算调整前后效果复盘 (${bdiffs.length})</button>
+              <button class="seg-tab ${ui.chgTab === 'log' ? 'active' : ''}" data-chgtab="log">全量操作变更日志 (${events.length})</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            ${ui.chgTab === 'budget' ? `
+              <table class="dt">
+                <thead>
+                  <tr><th>变更日期</th><th>广告系列</th><th class="num">调整前日预算</th><th class="num">调整后日预算</th><th class="num">幅度</th><th class="num">前7日均花 → 后7日均花</th><th class="num">前7日 ROAS → 后7日 ROAS</th><th>效果判定</th></tr>
+                </thead>
+                <tbody>
+                  ${bdiffs.map(b => {
+                    const im = b.impact;
+                    const verdict = !im
+                      ? '<span class="pill pill-neutral">观察期不足</span>'
+                      : im.roas_delta >= 0.3
+                        ? '<span class="pill pill-pos">ROAS 提升</span>'
+                        : im.roas_delta <= -0.8
+                          ? '<span class="pill pill-neg">效率下滑</span>'
+                          : '<span class="pill pill-info">基本持平</span>';
+                    return `<tr>
+                      <td class="mono">${A.esc(b.date)}</td>
+                      <td style="max-width:260px"><strong class="trunc" style="display:block">${A.esc(b.campaign)}</strong></td>
+                      <td class="num">${b.before_usd != null ? A.fmtUsd(b.before_usd) : '—'}</td>
+                      <td class="num"><strong>${b.after_usd != null ? A.fmtUsd(b.after_usd) : '—'}</strong></td>
+                      <td class="num">${b.delta_pct != null ? `<span class="delta ${b.delta_pct >= 0 ? 'up' : 'down'}">${b.delta_pct > 0 ? '+' : ''}${b.delta_pct.toFixed(0)}%</span>` : '—'}</td>
+                      <td class="num mono">${im ? `${A.fmtUsd(im.before_daily_spend)} → ${A.fmtUsd(im.after_daily_spend)}` : '—'}</td>
+                      <td class="num mono">${im ? `${A.fmtRoas(im.before_roas)} → <b>${A.fmtRoas(im.after_roas)}</b>` : '—'}</td>
+                      <td>${verdict}</td>
+                    </tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            ` : `
+              <table class="dt">
+                <thead><tr><th>操作时间 (PT)</th><th>操作人</th><th>资源类型</th><th>操作</th><th>关联系列</th><th>变更字段</th></tr></thead>
+                <tbody>
+                  ${events.map(e => `<tr>
+                    <td class="mono">${A.esc(e.time)}</td>
+                    <td><span class="pill pill-neutral">${A.esc(e.operator)}</span></td>
+                    <td>${A.esc(e.resource)}</td>
+                    <td><strong>${A.esc(e.op)}</strong></td>
+                    <td style="max-width:240px"><span class="trunc" style="display:block">${A.esc(e.campaign)}</span></td>
+                    <td class="mono muted" style="max-width:220px"><span class="trunc" style="display:block">${A.esc(e.fields)}</span></td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            `}
+          </div>
+        </div>
+      </div>
+    `;
+
+    root.querySelectorAll('[data-chgtab]').forEach(b => b.addEventListener('click', () => { ui.chgTab = b.dataset.chgtab; renderChanges(root, state); }));
+  }
+
+  return { render };
+})();

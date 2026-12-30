@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>DELLA 广告经营与双投手工作台 · Google & Meta Ads</title>
+  <meta name="description" content="DELLA 专属广告经营总览、SKU 四象限盈利分析（定价系统联动）、Google Ads 9大专项工作台与 Meta Ads 素材/视频/放量工作台" />
+  <link rel="stylesheet" href="./static/css/style.css" />
+</head>
+<body>
+  <!-- End-to-End AES-256-GCM Unlock Gate -->
+  <div id="authGate" class="auth-gate">
+    <article class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-badge">DL</div>
+        <div>
+          <h1 class="auth-title">DELLA 广告经营与双投手工作台</h1>
+          <p class="auth-sub">广告经营总览 · Google Ads 工作台 · Meta Ads 素材与获客工作台</p>
+        </div>
+      </div>
+      <p class="auth-desc">请直接打开收到的完整专属链接（含 <code>#k=</code> 自动解锁），或在下方粘贴专属链接 / 43 位访问码。</p>
+      <form id="unlockForm" autocomplete="off">
+        <label class="field-label" for="accessCode">专属链接或访问码</label>
+        <input id="accessCode" type="password" class="input" placeholder="粘贴专属链接或访问码" autocomplete="off" spellcheck="false" required />
+        <div id="unlockError" class="auth-error hidden" role="alert"></div>
+        <button id="unlockBtn" type="submit" class="btn btn-primary btn-block">本地解密并进入工作台</button>
+      </form>
+      <footer class="auth-foot">
+        <span>端到端 AES-256-GCM 浏览器本地解密 · 仓库零明文业务数据</span>
+      </footer>
+    </article>
+  </div>
+
+  <!-- Main Application Shell -->
+  <div id="appShell" class="app-shell hidden">
+    <!-- Sticky Top Command Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="btnMobileMenu" class="btn btn-ghost btn-icon mobile-only" aria-label="展开菜单">☰</button>
+        <div class="brand-badge sm">DL</div>
+        <div class="brand-text">
+          <div class="brand-title">DELLA 广告投放工作台</div>
+          <div class="brand-meta">
+            <span id="metaWatermark">美西闭日口径：加载中...</span>
+            <span class="dot">·</span>
+            <span id="metaIntraday" class="intraday-pill">盘中同步</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3 Primary Role Workspaces -->
+      <nav class="ws-switcher" id="wsSwitcher" aria-label="主工作台切换">
+        <button class="ws-btn active" data-ws="overview">
+          <span class="ws-num">01</span>
+          <span>广告经营总览</span>
+        </button>
+        <button class="ws-btn" data-ws="google">
+          <span class="ws-num">02</span>
+          <span>Google Ads 工作台</span>
+        </button>
+        <button class="ws-btn" data-ws="meta">
+          <span class="ws-num">03</span>
+          <span>Meta Ads 工作台</span>
+        </button>
+      </nav>
+
+      <div class="topbar-right">
+        <div class="period-group" id="periodSwitcher" role="group" aria-label="时间范围">
+          <button class="period-btn active" data-period="mtd">12月MTD</button>
+          <button class="period-btn" data-period="d14">近14天</button>
+          <button class="period-btn" data-period="d7">近7天</button>
+          <button class="period-btn" data-period="yest">美西昨日</button>
+          <button class="period-btn" data-period="nov">11月整月</button>
+        </div>
+        <button id="btnOpenSettings" class="btn btn-sm" title="月度预算与目标 ROAS 设定">目标设置</button>
+        <button id="btnExportBrief" class="btn btn-sm" title="导出当前工作台复盘简报">导出简报</button>
+        <button id="btnThemeToggle" class="btn btn-ghost btn-sm" title="切换浅色/深色模式">深色</button>
+      </div>
+    </header>
+
+    <!-- Workspace Layout: Left Page Nav + Main Content -->
+    <div class="workspace-body">
+      <aside id="sidebar" class="sidebar" aria-label="专项页面导航">
+        <div class="sidebar-header">
+          <div class="sidebar-ws-label" id="sidebarWsLabel">01 广告经营总览</div>
+          <div class="sidebar-ws-desc" id="sidebarWsDesc">共享经营驾驶舱 · SKU 盈利四象限</div>
+        </div>
+        <nav id="sidebarNav" class="sidebar-nav"></nav>
+
+        <div class="sidebar-footer">
+          <div class="sidebar-card">
+            <div class="sidebar-card-title">今日盘中暂定 (PT)</div>
+            <div id="sidebarPulse" class="sidebar-pulse">加载中...</div>
+          </div>
+          <div class="sidebar-card">
+            <div class="sidebar-card-title">投手直达链接</div>
+            <div class="deep-links">
+              <button class="link-copy-btn" data-copy-ws="overview">复制「总览」直达链</button>
+              <button class="link-copy-btn" data-copy-ws="google">复制「Google投手」链</button>
+              <button class="link-copy-btn" data-copy-ws="meta">复制「Meta投手」链</button>
+            </div>
+          </div>
+        </div>
+      </aside>
+      <div id="sidebarBackdrop" class="sidebar-backdrop hidden"></div>
+
+      <main id="mainContent" class="main-content">
+        <!-- Global Date Range & Context Strip -->
+        <div class="context-bar">
+          <div class="context-left">
+            <h1 id="pageTitle" class="page-title">广告经营总览</h1>
+            <span id="pageSubtitle" class="page-subtitle"></span>
+          </div>
+          <div class="context-right" id="pageControls">
+            <div class="date-custom">
+              <input id="dateStart" type="date" class="input input-xs" aria-label="开始日期" />
+              <span class="muted">~</span>
+              <input id="dateEnd" type="date" class="input input-xs" aria-label="结束日期" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Dynamic View Container -->
+        <div id="viewRoot" class="view-root"></div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Detail Modal (Creative Preview / Tag Editor / SKU Pricing Breakdown) -->
+  <div id="detailModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <div>
+          <h2 id="modalTitle" class="modal-title">详情</h2>
+          <div id="modalSubtitle" class="modal-sub"></div>
+        </div>
+        <button id="btnCloseModal" class="btn btn-ghost btn-sm">关闭 ✕</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Target & Budget Settings Drawer -->
+  <div id="settingsDrawer" class="drawer-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="drawer-panel">
+      <div class="drawer-header">
+        <div>
+          <h2 class="modal-title">预算、目标 ROAS 与告警阈值</h2>
+          <div class="modal-sub">修改后保存在本地浏览器并即时重算全盘达成率与四象限基准</div>
+        </div>
+        <button id="btnCloseSettings" class="btn btn-ghost btn-sm">关闭 ✕</button>
+      </div>
+      <div class="drawer-body">
+        <form id="settingsForm">
+          <div class="drawer-section">
+            <h3>月度预算与目标设定（DELLA 独立站）</h3>
+            <div class="form-grid">
+              <div class="form-row">
+                <label class="field-label" for="cfgMonthBudget">月度总广告预算 (USD)</label>
+                <input id="cfgMonthBudget" type="number" step="1000" class="input" />
+              </div>
+              <div class="form-row">
+                <label class="field-label" for="cfgGoogleBudget">Google 月度预算 (USD)</label>
+                <input id="cfgGoogleBudget" type="number" step="500" class="input" />
+              </div>
+              <div class="form-row">
+                <label class="field-label" for="cfgMetaBudget">Meta 月度预算 (USD)</label>
+                <input id="cfgMetaBudget" type="number" step="500" class="input" />
+              </div>
+              <div class="form-row">
+                <label class="field-label" for="cfgTargetRoas">全盘目标 MER / ROAS (x)</label>
+                <input id="cfgTargetRoas" type="number" step="0.1" class="input" />
+              </div>
+              <div class="form-row">
+                <label class="field-label" for="cfgGoogleTargetRoas">Google 目标 ROAS (x)</label>
+                <input id="cfgGoogleTargetRoas" type="number" step="0.1" class="input" />
+              </div>
+              <div class="form-row">
+                <label class="field-label" for="cfgMetaTargetRoas">Meta 目标 ROAS (x)</label>
+                <input id="cfgMetaTargetRoas" type="number" step="0.1" class="input" />
+              </div>
+              <div class="form-row">
+                <label class="field-label" for="cfgTargetMargin">SKU 目标广告后净利率 (%)</label>
+                <input id="cfgTargetMargin" type="number" step="1" class="input" />
+              </div>
+              <div class="form-row">
+                <label class="field-label" for="cfgTestMinSpend">Meta 素材测试达标花费门槛 ($)</label>
+                <input id="cfgTestMinSpend" type="number" step="50" class="input" />
+              </div>
+            </div>
+          </div>
+          <div class="drawer-actions">
+            <button type="submit" class="btn btn-primary">保存并重算</button>
+            <button type="button" id="btnResetSettings" class="btn">恢复默认</button>
+          </div>
+        </form>
+
+        <div class="drawer-section" style="margin-top:20px;">
+          <h3>数据源水位与口径说明</h3>
+          <div id="watermarkSummary" class="watermark-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <script src="./static/vendor/echarts.min.js"></script>
+  <script src="./static/js/charts.js"></script>
+  <script src="./static/js/overview.js"></script>
+  <script src="./static/js/google_wb.js"></script>
+  <script src="./static/js/meta_wb.js"></script>
+  <script src="./static/js/app.js"></script>
+</body>
+</html>
