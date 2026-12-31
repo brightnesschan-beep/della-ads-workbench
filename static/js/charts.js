@@ -616,5 +616,47 @@ window.DellaCharts = (() => {
     });
   }
 
-  return { mount, disposeAll, renderTrend, renderSkuQuadrant, renderHBar, renderVideoCurve, renderHeatmap, renderRegionBtuHeatmap, renderStateProfitBubble, renderStackedFunnelTrend, renderQuartileRetention };
+  /* 10. Meta 4-Layer Stacked Daily Funnel Spend Trend */
+  function renderMetaFunnelTrend(elId, dailyTrend) {
+    const t = themeTokens();
+    const dates = dailyTrend.map(r => (r.d || '').slice(5));
+    return mount(elId, {
+      backgroundColor: 'transparent',
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
+        backgroundColor: t.surface,
+        borderColor: t.border,
+        textStyle: { color: t.ink1, fontSize: 12 },
+        formatter: params => {
+          const tot = params.reduce((s, p) => s + (Number(p.value) || 0), 0);
+          const rows = params.map(p => {
+            const pct = tot > 0 ? ((Number(p.value) || 0) / tot * 100).toFixed(1) : '0.0';
+            return `<div>${p.marker} ${p.seriesName}: <b>$${Math.round(p.value || 0).toLocaleString()}</b> (${pct}%)</div>`;
+          }).join('');
+          return `<div style="font-weight:700;margin-bottom:4px">${params[0]?.axisValue} · 合计 $${Math.round(tot).toLocaleString()}</div>${rows}`;
+        },
+      },
+      legend: { top: 0, left: 0, textStyle: { color: t.ink2, fontSize: 11 } },
+      grid: { top: 44, left: 54, right: 14, bottom: 26 },
+      xAxis: {
+        type: 'category', data: dates,
+        axisLabel: { color: t.ink3, fontSize: 11 },
+        axisLine: { lineStyle: { color: t.border } },
+      },
+      yAxis: {
+        type: 'value',
+        axisLabel: { color: t.ink3, fontSize: 11, formatter: v => '$' + Number(v).toLocaleString() },
+        splitLine: { lineStyle: { color: t.border, type: 'dashed' } },
+      },
+      series: [
+        { name: 'BOF 真实再营销', type: 'bar', stack: 'mf', barMaxWidth: 16, itemStyle: { color: '#059669' }, data: dailyTrend.map(r => r.bof_rtg || 0) },
+        { name: 'MOF 泛投/混投', type: 'bar', stack: 'mf', barMaxWidth: 16, itemStyle: { color: '#7c3aed' }, data: dailyTrend.map(r => r.mof_mixed || 0) },
+        { name: 'TOF/MOF 纯净拉新', type: 'bar', stack: 'mf', barMaxWidth: 16, itemStyle: { color: '#2563eb' }, data: dailyTrend.map(r => r.tof_pure || 0) },
+        { name: 'TOF 种草引流', type: 'bar', stack: 'mf', barMaxWidth: 16, itemStyle: { color: '#d97706', borderRadius: [3, 3, 0, 0] }, data: dailyTrend.map(r => r.tof_reach || 0) },
+      ],
+    });
+  }
+
+  return { mount, disposeAll, renderTrend, renderSkuQuadrant, renderHBar, renderVideoCurve, renderHeatmap, renderRegionBtuHeatmap, renderStateProfitBubble, renderStackedFunnelTrend, renderQuartileRetention, renderMetaFunnelTrend };
 })();

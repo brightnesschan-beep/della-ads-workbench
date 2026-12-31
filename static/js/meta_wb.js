@@ -73,11 +73,12 @@ window.DellaMetaWb = (() => {
     const map = {
       m_overview: renderOverview,
       m_campaigns: renderCampaigns,
+      m_funnel: (r, s) => window.DellaMetaFunnelAud ? DellaMetaFunnelAud.renderFunnel(r, s) : renderOverview(r, s),
       m_assets: renderAssetLibrary,
       m_selling: renderSellingPoints,
       m_video: renderVideoAnalysis,
       m_fatigue: renderFatigue,
-      m_audience: renderAudience,
+      m_audience: (r, s) => window.DellaMetaFunnelAud ? DellaMetaFunnelAud.renderAudiencePackages(r, s) : renderAudience(r, s),
       m_testing: renderTesting,
       m_scaling: renderScaling,
     };

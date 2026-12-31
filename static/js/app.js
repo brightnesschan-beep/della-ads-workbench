@@ -43,13 +43,14 @@ window.DellaApp = (() => {
       pages: [
         { id: 'm_overview', idx: '01', name: '投放总览', group: '核心经营' },
         { id: 'm_campaigns', idx: '02', name: 'Campaign 三层分析', group: '核心经营' },
-        { id: 'm_assets', idx: '03', name: '素材资产数据库（可维护）', group: '素材与创意' },
-        { id: 'm_selling', idx: '04', name: '卖点分析 & PDP/SEO 反哺', group: '素材与创意' },
-        { id: 'm_video', idx: '05', name: '视频留存深度分析', group: '素材与创意' },
-        { id: 'm_fatigue', idx: '06', name: '素材疲劳监控', group: '素材与创意' },
-        { id: 'm_audience', idx: '07', name: '人群与新客分析', group: '获客与放量' },
-        { id: 'm_testing', idx: '08', name: '素材测试复盘', group: '获客与放量' },
-        { id: 'm_scaling', idx: '09', name: '放量追踪', group: '获客与放量' },
+        { id: 'm_funnel', idx: '03', name: '全漏斗结构 (TOF/MOF/BOF)', group: '核心经营' },
+        { id: 'm_assets', idx: '04', name: '素材资产数据库（可维护）', group: '素材与创意' },
+        { id: 'm_selling', idx: '05', name: '卖点分析 & PDP/SEO 反哺', group: '素材与创意' },
+        { id: 'm_video', idx: '06', name: '视频留存深度分析', group: '素材与创意' },
+        { id: 'm_fatigue', idx: '07', name: '素材疲劳监控', group: '素材与创意' },
+        { id: 'm_audience', idx: '08', name: '人群包使用与定向诊断', group: '获客与放量' },
+        { id: 'm_testing', idx: '09', name: '素材测试复盘', group: '获客与放量' },
+        { id: 'm_scaling', idx: '10', name: '放量追踪', group: '获客与放量' },
       ],
     },
   };
@@ -392,6 +393,7 @@ window.DellaApp = (() => {
       .reduce((s, q) => s + (q.items || []).length, 0);
     const rsaWeakCnt = (state.data?.google?.rsa?.ads || []).filter(a => a.strength_tone === 'neg').length;
     const ytCnt = (state.data?.google?.youtube?.videos || []).length;
+    const mNoExcCnt = (state.data?.meta?.audience_packages?.adset_audit || []).filter(a => !a.has_buyer_exc).length;
     const badges = {
       action_center: p0ActionCnt > 0 ? { text: p0ActionCnt + ' P0急', cls: 'alert' } : null,
       sku_quad: q4Cnt > 0 ? { text: q4Cnt + ' 亏损', cls: 'alert' } : null,
@@ -401,6 +403,7 @@ window.DellaApp = (() => {
       g_youtube: ytCnt > 0 ? { text: ytCnt + ' 视频', cls: 'ok' } : null,
       m_assets: { text: getAllCreatives().length + ' 条', cls: 'ok' },
       m_fatigue: fatigueCnt > 0 ? { text: fatigueCnt + ' 告警', cls: 'alert' } : null,
+      m_audience: mNoExcCnt > 0 ? { text: mNoExcCnt + ' 漏排', cls: 'alert' } : null,
     };
 
     let html = '';
