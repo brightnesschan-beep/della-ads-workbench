@@ -51,6 +51,7 @@ window.DellaApp = (() => {
         { id: 'm_audience', idx: '08', name: '人群包使用与定向诊断', group: '获客与放量' },
         { id: 'm_testing', idx: '09', name: '素材测试复盘', group: '获客与放量' },
         { id: 'm_scaling', idx: '10', name: '放量追踪', group: '获客与放量' },
+        { id: 'm_changes', idx: '11', name: '投放变更记录', group: '运营复盘' },
       ],
     },
   };
@@ -394,6 +395,7 @@ window.DellaApp = (() => {
     const rsaWeakCnt = (state.data?.google?.rsa?.ads || []).filter(a => a.strength_tone === 'neg').length;
     const ytCnt = (state.data?.google?.youtube?.videos || []).length;
     const mNoExcCnt = (state.data?.meta?.audience_packages?.adset_audit || []).filter(a => !a.has_buyer_exc).length;
+    const mDisappCnt = (state.data?.meta?.changes?.events || []).filter(e => e.category === '广告拒登').length;
     const badges = {
       action_center: p0ActionCnt > 0 ? { text: p0ActionCnt + ' P0急', cls: 'alert' } : null,
       sku_quad: q4Cnt > 0 ? { text: q4Cnt + ' 亏损', cls: 'alert' } : null,
@@ -404,6 +406,7 @@ window.DellaApp = (() => {
       m_assets: { text: getAllCreatives().length + ' 条', cls: 'ok' },
       m_fatigue: fatigueCnt > 0 ? { text: fatigueCnt + ' 告警', cls: 'alert' } : null,
       m_audience: mNoExcCnt > 0 ? { text: mNoExcCnt + ' 漏排', cls: 'alert' } : null,
+      m_changes: mDisappCnt > 0 ? { text: mDisappCnt + ' 拒登', cls: 'alert' } : null,
     };
 
     let html = '';

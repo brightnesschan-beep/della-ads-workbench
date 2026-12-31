@@ -81,6 +81,7 @@ window.DellaMetaWb = (() => {
       m_audience: (r, s) => window.DellaMetaFunnelAud ? DellaMetaFunnelAud.renderAudiencePackages(r, s) : renderAudience(r, s),
       m_testing: renderTesting,
       m_scaling: renderScaling,
+      m_changes: (r, s) => window.DellaMetaFunnelAud ? DellaMetaFunnelAud.renderChanges(r, s) : renderOverview(r, s),
     };
     (map[state.page] || renderOverview)(root, state);
   }

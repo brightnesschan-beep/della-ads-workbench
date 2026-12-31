@@ -14,6 +14,11 @@ window.DellaMetaFunnelAud = (() => {
     audLayer: 'ALL',
     audQ: '',
     audSort: 'spend',
+    chgTab: 'budget',     // budget | log | targeting | alerts
+    chgWin: '3d',         // 3d | 7d
+    chgDir: 'ALL',        // ALL | up | down | drop
+    chgCat: 'ALL',
+    chgQ: '',
   };
 
   function filterByAcc(arr) {
@@ -956,5 +961,240 @@ window.DellaMetaFunnelAud = (() => {
     }));
   }
 
-  return { renderFunnel, renderAudiencePackages };
+  /* ==========================================================================
+     VIEW 3: 11 Meta 投放变更记录（双户预算调整前后效果 / 定向人群包修改 / 拒登告警）
+     ========================================================================== */
+  function renderChanges(root, state) {
+    const A = DellaApp;
+    const C = state.data?.meta?.changes;
+    if (!C) {
+      root.innerHTML = `<div class="callout warn">当前数据包尚未包含 Meta 投放变更记录。</div>`;
+      return;
+    }
+
+    const bdiffs = filterByAcc(C.budget_diffs || []);
+    const events = filterByAcc(C.events || []);
+    const daily = C.daily_series?.[ui.acc] || C.daily_series?.ALL || [];
+    const impField = ui.chgWin === '7d' ? 'impact_7d' : 'impact';
+    const winLabel = ui.chgWin === '7d' ? '7日' : '3日';
+
+    const isRealDrop = im => im && (im.roas_delta || 0) <= -2.0 && (im.after_roas || 0) < 10 && (im.after_roas || 0) < (im.before_roas || 0) * 0.78;
+    const isRealUp = im => im && (im.roas_delta || 0) >= 1.0;
+
+    const withImp = bdiffs.filter(b => b[impField]);
+    const roasUpCnt = withImp.filter(b => isRealUp(b[impField])).length;
+    const roasDropCnt = withImp.filter(b => isRealDrop(b[impField])).length;
+    const budUpCnt = bdiffs.filter(b => b.direction === '加预算').length;
+    const budDnCnt = bdiffs.filter(b => b.direction === '降预算').length;
+    const disappCnt = events.filter(e => e.category === '广告拒登').length;
+    const tgtEvents = events.filter(e => e.category === '定向与人群包' || e.category === '出价与目标');
+    const alertEvents = events.filter(e => e.category === '广告拒登' || e.category === '命名规范化');
+
+    const q = ui.chgQ.toLowerCase();
+    const fBud = bdiffs.filter(b => {
+      if (ui.chgDir === 'up' && b.direction !== '加预算') return false;
+      if (ui.chgDir === 'down' && b.direction !== '降预算') return false;
+      if (ui.chgDir === 'drop' && !isRealDrop(b[impField])) return false;
+      if (q && !(b.campaign + ' ' + b.object_name + ' ' + b.level + ' ' + b.date).toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    const fLog = events.filter(e => {
+      if (ui.chgCat !== 'ALL' && e.category !== ui.chgCat) return false;
+      if (q && !(e.campaign + ' ' + e.object_name + ' ' + e.summary + ' ' + e.op + ' ' + e.date).toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    const fTgt = tgtEvents.filter(e => !q || (e.campaign + ' ' + e.object_name + ' ' + e.summary + ' ' + e.date).toLowerCase().includes(q));
+    const fAlerts = alertEvents.filter(e => !q || (e.campaign + ' ' + e.object_name + ' ' + e.summary + ' ' + e.date).toLowerCase().includes(q));
+
+    const cats = ['预算调整', '定向与人群包', '状态启停', '出价与目标', '命名规范化', '新建与重构', '广告拒登'];
+
+    root.innerHTML = `
+      <div class="stack">
+        <!-- Top Account Toolbar -->
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          ${renderAccBar(state)}
+          <div style="display:flex;gap:8px;align-items:center">
+            <span class="muted" style="font-size:11.5px">${A.esc(C.window_label)}</span>
+          </div>
+        </div>
+
+        <!-- 4 Clickable Change Audit KPI Cards -->
+        <div class="grid-4">
+          <div class="kpi-card" style="cursor:pointer" data-chgquick="log">
+            <div class="kpi-label"><span>有效人为变更</span><span class="pill pill-info">12月双户</span></div>
+            <div class="kpi-val">${events.length} <span class="muted" style="font-size:13px;font-weight:500">次操作</span></div>
+            <div class="kpi-sub">定向/人群包 ${tgtEvents.length} · 启停 ${events.filter(e => e.category === '状态启停').length} · 预算 ${bdiffs.length}</div>
+          </div>
+          <div class="kpi-card" style="cursor:pointer" data-chgquick="budget">
+            <div class="kpi-label"><span>预算调整复盘</span><span class="pill pill-pos">+${budUpCnt} / -${budDnCnt}</span></div>
+            <div class="kpi-val">${bdiffs.length} <span class="muted" style="font-size:13px;font-weight:500">次调预算</span></div>
+            <div class="kpi-sub">其中 <b>${withImp.length}</b> 次已具前后 ${winLabel} ROAS 对比</div>
+          </div>
+          <div class="kpi-card" style="cursor:pointer" data-chgquick="drop">
+            <div class="kpi-label"><span>调预算后效率</span><span class="pill pill-pos">${roasUpCnt} 提升</span></div>
+            <div class="kpi-val ${roasDropCnt > roasUpCnt ? 'warn' : 'pos'}">${roasDropCnt} <span class="muted" style="font-size:13px;font-weight:500">次明显下滑</span></div>
+            <div class="kpi-sub">前 ${winLabel} vs 后 ${winLabel} 跌破 10x 且降幅 &gt;22%</div>
+          </div>
+          <div class="kpi-card" style="cursor:pointer;${disappCnt ? 'border-color:var(--neg-border)' : ''}" data-chgquick="disapp">
+            <div class="kpi-label"><span>广告拒登告警</span><span class="pill ${disappCnt ? 'pill-neg' : 'pill-pos'}">${disappCnt ? '待排查' : '清零'}</span></div>
+            <div class="kpi-val ${disappCnt ? 'neg' : 'pos'}">${disappCnt} <span class="muted" style="font-size:13px;font-weight:500">次未获批</span></div>
+            <div class="kpi-sub">点击快速定位被 Meta 拒审广告及系列</div>
+          </div>
+        </div>
+
+        <!-- Daily Change Rhythm x Meta Platform ROAS Correlation Chart -->
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">12 月每日操作变更节奏 × Meta 平台 ROAS 联动趋势</h2>
+              <div class="panel-sub">柱状为每日有效变更次数（加预算 / 降预算 / 定向与启停），折线为当日 Meta 平台 ROAS，快速定位大改日对投放效率的影响</div>
+            </div>
+          </div>
+          <div class="panel-body"><div id="mChgTrendChart" class="chart-box" style="height:255px"></div></div>
+        </div>
+
+        <!-- Main Tabbed Change Audit Panel -->
+        <div class="panel">
+          <div class="panel-head">
+            <div class="seg-tabs">
+              <button class="seg-tab ${ui.chgTab === 'budget' ? 'active' : ''}" data-mchgtab="budget">预算调整效果复盘 (${bdiffs.length})</button>
+              <button class="seg-tab ${ui.chgTab === 'log' ? 'active' : ''}" data-mchgtab="log">全量有效操作日志 (${events.length})</button>
+              <button class="seg-tab ${ui.chgTab === 'targeting' ? 'active' : ''}" data-mchgtab="targeting">定向与人群包变更 (${tgtEvents.length})</button>
+              <button class="seg-tab ${ui.chgTab === 'alerts' ? 'active' : ''}" data-mchgtab="alerts">拒登告警 &amp; 命名重构 (${alertEvents.length})</button>
+            </div>
+            <div class="panel-tools">
+              <input id="mChgQ" class="input input-xs" style="width:165px" placeholder="搜索系列/受众组/日期..." value="${A.esc(ui.chgQ)}" />
+              ${ui.chgTab === 'budget' ? `
+                <select id="mChgWin" class="input input-xs">
+                  <option value="3d" ${ui.chgWin === '3d' ? 'selected' : ''}>对比窗口：前后 3 日</option>
+                  <option value="7d" ${ui.chgWin === '7d' ? 'selected' : ''}>对比窗口：前后 7 日</option>
+                </select>
+                <select id="mChgDir" class="input input-xs">
+                  <option value="ALL" ${ui.chgDir === 'ALL' ? 'selected' : ''}>全部预算调整</option>
+                  <option value="up" ${ui.chgDir === 'up' ? 'selected' : ''}>仅加预算 (+)</option>
+                  <option value="down" ${ui.chgDir === 'down' ? 'selected' : ''}>仅降预算 (-)</option>
+                  <option value="drop" ${ui.chgDir === 'drop' ? 'selected' : ''}>仅调后明显下滑</option>
+                </select>
+              ` : ui.chgTab === 'log' ? `
+                <select id="mChgCat" class="input input-xs">
+                  <option value="ALL" ${ui.chgCat === 'ALL' ? 'selected' : ''}>全部变更分类</option>
+                  ${cats.map(c => `<option value="${c}" ${ui.chgCat === c ? 'selected' : ''}>${c}</option>`).join('')}
+                </select>
+              ` : ''}
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            ${ui.chgTab === 'budget' ? `
+              <table class="dt compact">
+                <thead>
+                  <tr>
+                    <th>变更时间 (PT)</th>
+                    <th>账户 / 层级</th>
+                    <th>调整对象 / 所属系列</th>
+                    <th class="num">调整前 → 调整后日预算</th>
+                    <th class="num">幅度</th>
+                    <th class="num">前${winLabel}均花 → 后${winLabel}均花</th>
+                    <th class="num">前${winLabel} ROAS → 后${winLabel} ROAS</th>
+                    <th>效果判定</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${fBud.map(b => {
+                    const im = b[impField];
+                    const verdict = !im
+                      ? '<span class="pill pill-neutral">观察期不足</span>'
+                      : isRealUp(im)
+                        ? '<span class="pill pill-pos">ROAS 提升</span>'
+                        : isRealDrop(im)
+                          ? '<span class="pill pill-neg">效率下滑</span>'
+                          : (im.after_roas || 0) >= 12
+                            ? '<span class="pill pill-pos">高回报稳健</span>'
+                            : '<span class="pill pill-info">基本持平</span>';
+                    return `<tr>
+                      <td class="mono" style="white-space:nowrap">${A.esc(b.time)}</td>
+                      <td style="white-space:nowrap">
+                        <span class="pill pill-neutral" style="font-size:10px">${A.esc(accShort(b.account_label))}</span>
+                        <div class="muted" style="font-size:10px;margin-top:2px">${A.esc(b.level)}</div>
+                      </td>
+                      <td style="max-width:255px;white-space:normal">
+                        <div style="font-weight:700;font-size:11.5px;line-height:1.3">${A.esc(b.object_name)}</div>
+                        ${b.campaign && b.campaign !== b.object_name ? `<div class="muted" style="font-size:10px">${A.esc(b.campaign)}</div>` : ''}
+                      </td>
+                      <td class="num mono">${A.fmtUsd(b.before_usd)} → <strong>${A.fmtUsd(b.after_usd)}</strong></td>
+                      <td class="num">${b.delta_pct != null ? `<span class="delta ${b.delta_pct >= 0 ? 'up' : 'down'}">${b.delta_pct > 0 ? '+' : ''}${b.delta_pct.toFixed(0)}%</span>` : '—'}</td>
+                      <td class="num mono">${im ? `${A.fmtUsd(im.before_daily_spend)} → <b>${A.fmtUsd(im.after_daily_spend)}</b>` : '<span class="muted">—</span>'}</td>
+                      <td class="num mono">${im ? `${A.fmtRoas(im.before_roas)} → <b class="${isRealUp(im) || (im.after_roas || 0) >= 12 ? 'pos' : isRealDrop(im) ? 'neg' : ''}">${A.fmtRoas(im.after_roas)}</b>` : '<span class="muted">—</span>'}</td>
+                      <td>${verdict}</td>
+                    </tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            ` : `
+              <table class="dt compact">
+                <thead>
+                  <tr>
+                    <th>操作时间 (PT)</th>
+                    <th>账户</th>
+                    <th>变更分类</th>
+                    <th>层级 / 动作</th>
+                    <th>变更对象 / 所属系列</th>
+                    <th>变更前后详情</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${(ui.chgTab === 'log' ? fLog : ui.chgTab === 'targeting' ? fTgt : fAlerts).slice(0, 200).map(e => `<tr>
+                    <td class="mono" style="white-space:nowrap">${A.esc(e.time)}</td>
+                    <td style="white-space:nowrap"><span class="pill pill-neutral" style="font-size:10px">${A.esc(accShort(e.account_label))}</span></td>
+                    <td style="white-space:nowrap"><span class="pill pill-${A.esc(e.cat_tone || 'neutral')}" style="font-size:10px">${A.esc(e.category)}</span></td>
+                    <td style="white-space:nowrap"><strong>${A.esc(e.op)}</strong><div class="muted" style="font-size:10px">${A.esc(e.level)}</div></td>
+                    <td style="max-width:255px;white-space:normal">
+                      <div style="font-weight:600;font-size:11.5px;line-height:1.3">${A.esc(e.object_name)}</div>
+                      ${e.campaign && e.campaign !== e.object_name ? `<div class="muted" style="font-size:10px">${A.esc(e.campaign)}</div>` : ''}
+                    </td>
+                    <td style="max-width:270px;white-space:normal;font-size:11.5px;color:var(--ink-2)">${A.esc(e.summary)}</td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            `}
+          </div>
+        </div>
+      </div>
+    `;
+
+    // Render daily change ops x platform ROAS chart
+    DellaCharts.renderTrend('mChgTrendChart', {
+      dates: daily.map(r => r.d),
+      bars: [
+        { name: '加预算次数', stack: 'ops', data: daily.map(r => r.bud_up), color: '#059669' },
+        { name: '降预算次数', stack: 'ops', data: daily.map(r => r.bud_down), color: '#dc2626' },
+        { name: '定向/启停/出价变更', stack: 'ops', data: daily.map(r => (r.target_bid || 0) + (r.status || 0)), color: '#2563eb' },
+      ],
+      lines: [
+        { name: 'Meta 平台 ROAS', data: daily.map(r => r.roas), color: '#d97706', yAxisIndex: 1 },
+      ],
+      leftFmt: 'n',
+      rightFmt: 'x',
+    });
+
+    // Events
+    root.querySelectorAll('[data-mfacc]').forEach(b => b.addEventListener('click', () => { ui.acc = b.dataset.mfacc; renderChanges(root, state); }));
+    root.querySelectorAll('[data-mchgtab]').forEach(b => b.addEventListener('click', () => { ui.chgTab = b.dataset.mchgtab; renderChanges(root, state); }));
+    root.querySelectorAll('[data-chgquick]').forEach(el => el.addEventListener('click', () => {
+      const k = el.dataset.chgquick;
+      if (k === 'log') { ui.chgTab = 'log'; ui.chgCat = 'ALL'; }
+      else if (k === 'budget') { ui.chgTab = 'budget'; ui.chgDir = 'ALL'; }
+      else if (k === 'drop') { ui.chgTab = 'budget'; ui.chgDir = 'drop'; }
+      else if (k === 'disapp') { ui.chgTab = 'log'; ui.chgCat = '广告拒登'; }
+      renderChanges(root, state);
+    }));
+    root.querySelector('#mChgQ')?.addEventListener('input', e => { ui.chgQ = e.target.value; renderChanges(root, state); });
+    root.querySelector('#mChgWin')?.addEventListener('change', e => { ui.chgWin = e.target.value; renderChanges(root, state); });
+    root.querySelector('#mChgDir')?.addEventListener('change', e => { ui.chgDir = e.target.value; renderChanges(root, state); });
+    root.querySelector('#mChgCat')?.addEventListener('change', e => { ui.chgCat = e.target.value; renderChanges(root, state); });
+  }
+
+  return { renderFunnel, renderAudiencePackages, renderChanges };
 })();
