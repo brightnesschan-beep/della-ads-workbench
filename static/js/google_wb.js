@@ -5,7 +5,9 @@ window.DellaGoogleWb = (() => {
   let ui = {
     campCh: 'ALL', campStatus: 'ALL', campQ: '',
     prodStatus: 'ALL', prodQ: '',
-    stType: 'ALL', stTab: 'terms', stQ: '',
+    stType: 'ALL', stTab: 'keywords', stQ: '',
+    kwFilter: 'ALL', kwQ: '', kwSort: 'spend',
+    rsaFilter: 'ALL',
     feedPos: 'ALL',
     lpFilter: 'ALL',
     chgTab: 'budget',
@@ -17,8 +19,11 @@ window.DellaGoogleWb = (() => {
       g_overview: renderOverview,
       g_campaigns: renderCampaigns,
       g_pmax: renderPMax,
+      g_funnel: (r, s) => window.DellaGoogleYtFunnel.renderFunnel(r, s),
       g_products: renderProducts,
       g_search: renderSearchTerms,
+      g_rsa: renderRsaDiagnostics,
+      g_youtube: (r, s) => window.DellaGoogleYtFunnel.renderYouTube(r, s),
       g_feed: renderFeed,
       g_geo: renderGeoWeather,
       g_landing: renderLandingPages,
@@ -482,14 +487,25 @@ window.DellaGoogleWb = (() => {
     root.querySelector('#gProdSt')?.addEventListener('change', e => { ui.prodStatus = e.target.value; renderProducts(root, state); });
   }
 
-  /* ---------- 05. 搜索词分析（品牌词 / 非品牌词 / 高花费无转化词 / 关键词质量分） ---------- */
+  /* ---------- Quality Score Sub-Component Badge Helper ---------- */
+  function qsSubPill(val) {
+    if (!val) return '<span class="muted">—</span>';
+    if (val === 'ABOVE_AVERAGE') return '<span class="pill pill-pos" style="font-size:10.5px;padding:1px 6px">高于平均</span>';
+    if (val === 'AVERAGE') return '<span class="pill pill-warn" style="font-size:10.5px;padding:1px 6px">一般</span>';
+    if (val === 'BELOW_AVERAGE') return '<span class="pill pill-neg" style="font-size:10.5px;padding:1px 6px">低于平均</span>';
+    return `<span class="pill pill-neutral">${DellaApp.esc(val)}</span>`;
+  }
+
+  /* ---------- 05. 搜索词与关键词（绝对页首% / 预算损失 IS / 质量分三子项拆解） ---------- */
   function renderSearchTerms(root, state) {
     const A = DellaApp;
     const S = state.data.google.search || {};
     const terms = S.terms || [];
     const waste = S.waste || [];
     const kws = S.keywords || [];
+    const qsSum = S.qs_summary || {};
     const intents = S.intents || [];
+    const rsaCnt = (state.data.google.rsa?.ads || []).length;
 
     const byType = ['品牌词', '非品牌核心词', '竞品词'].map(tp => {
       const arr = terms.filter(x => x.type === tp);
@@ -502,8 +518,177 @@ window.DellaGoogleWb = (() => {
 
     const fTerms = terms.filter(x => (ui.stType === 'ALL' || x.type === ui.stType) && (!ui.stQ || x.term.toLowerCase().includes(ui.stQ.toLowerCase())));
 
+    const fKws = kws.filter(k => {
+      if (ui.kwFilter === 'low_qs' && !(k.qs != null && k.qs <= 6)) return false;
+      if (ui.kwFilter === 'ctr_bad' && k.qs_ctr !== 'BELOW_AVERAGE') return false;
+      if (ui.kwFilter === 'rel_bad' && k.qs_rel !== 'BELOW_AVERAGE') return false;
+      if (ui.kwFilter === 'lp_weak' && !(k.qs_lp === 'BELOW_AVERAGE' || k.qs_lp === 'AVERAGE')) return false;
+      if (ui.kwFilter === 'bud_lost' && !(k.budget_lost_is != null && k.budget_lost_is >= 10)) return false;
+      if (ui.kwQ) {
+        const hay = `${k.keyword} ${k.campaign} ${k.ad_group} ${k.qs_bottleneck}`.toLowerCase();
+        if (!hay.includes(ui.kwQ.toLowerCase())) return false;
+      }
+      return true;
+    }).sort((a, b) => {
+      if (ui.kwSort === 'qs') return (a.qs ?? 99) - (b.qs ?? 99) || (b.spend || 0) - (a.spend || 0);
+      if (ui.kwSort === 'abs_top') return (a.abs_top_pct ?? 999) - (b.abs_top_pct ?? 999);
+      if (ui.kwSort === 'bud_lost') return (b.budget_lost_is ?? -1) - (a.budget_lost_is ?? -1);
+      if (ui.kwSort === 'rank_lost') return (b.rank_lost_is ?? -1) - (a.rank_lost_is ?? -1);
+      return (b.spend || 0) - (a.spend || 0);
+    });
+
     root.innerHTML = `
       <div class="stack">
+        <!-- Quality Score 3-Subcomponent & Impression Share Diagnostic Strip -->
+        <div class="grid-4">
+          <div class="kpi-card" style="cursor:pointer" data-kwquick="ctr_bad">
+            <div class="kpi-label"><span>质量分子项①：预期点击率</span><span class="pill ${(qsSum.ctr_below_cnt || 0) > 0 ? 'pill-neg' : 'pill-pos'}">${qsSum.ctr_below_cnt || 0} 词低于平均</span></div>
+            <div class="kpi-val ${(qsSum.ctr_below_cnt || 0) > 0 ? 'neg' : ''}">${A.fmtUsd(qsSum.ctr_below_spend || 0)}</div>
+            <div class="kpi-sub">受影响花费 · 需优化 RSA 首行标题吸引力</div>
+          </div>
+          <div class="kpi-card" style="cursor:pointer" data-kwquick="rel_bad">
+            <div class="kpi-label"><span>质量分子项②：广告相关性</span><span class="pill ${(qsSum.rel_below_cnt || 0) > 0 ? 'pill-neg' : 'pill-pos'}">${qsSum.rel_below_cnt || 0} 词低于平均</span></div>
+            <div class="kpi-val ${(qsSum.rel_below_cnt || 0) > 0 ? 'neg' : ''}">${A.fmtUsd(qsSum.rel_below_spend || 0)}</div>
+            <div class="kpi-sub">受影响花费 · 需拆分主题词组与专属 RSA 文案</div>
+          </div>
+          <div class="kpi-card" style="cursor:pointer" data-kwquick="lp_weak">
+            <div class="kpi-label"><span>质量分子项③：落地页体验</span><span class="pill ${(qsSum.lp_below_cnt || 0) > 0 ? 'pill-neg' : 'pill-pos'}">${qsSum.lp_below_cnt || 0} 差 · ${qsSum.lp_avg_cnt || 0} 一般</span></div>
+            <div class="kpi-val pos">${qsSum.lp_below_cnt === 0 ? '非主瓶颈' : A.fmtUsd(qsSum.lp_below_spend)}</div>
+            <div class="kpi-sub">仅 ${qsSum.lp_avg_cnt || 0} 词为一般（${A.fmtUsd(qsSum.lp_avg_spend || 0)}），绝大多数高于平均</div>
+          </div>
+          <div class="kpi-card" style="cursor:pointer" data-kwquick="bud_lost">
+            <div class="kpi-label"><span>绝对页首% / 预算损失 IS</span><span class="pill pill-warn">${qsSum.bud_lost_hi_cnt || 0} 词受预算限制</span></div>
+            <div class="kpi-val">${qsSum.avg_abs_top_pct != null ? A.fmtPct(qsSum.avg_abs_top_pct, 1) : '—'} <span class="muted" style="font-size:12px;font-weight:500">均 Abs.Top</span></div>
+            <div class="kpi-sub">预算损失 IS ≥10% 关联花费 <b>${A.fmtUsd(qsSum.bud_lost_hi_spend || 0)}</b></div>
+          </div>
+        </div>
+
+        <!-- Sub-tabs: Keywords QS+IS / Search Terms / Waste Audit + RSA Shortcut -->
+        <div class="panel">
+          <div class="panel-head">
+            <div class="seg-tabs">
+              <button class="seg-tab ${ui.stTab === 'keywords' ? 'active' : ''}" data-sttab="keywords">关键词质量分三子项 &amp; IS (${kws.length})</button>
+              <button class="seg-tab ${ui.stTab === 'terms' ? 'active' : ''}" data-sttab="terms">全部搜索词 (${terms.length})</button>
+              <button class="seg-tab ${ui.stTab === 'waste' ? 'active' : ''}" data-sttab="waste">高花费零转化止损 (${waste.length})</button>
+            </div>
+            <div class="panel-tools">
+              ${ui.stTab === 'keywords' ? `
+                <input id="gKwQ" class="input input-xs" style="width:155px" placeholder="搜索关键词/系列..." value="${A.esc(ui.kwQ)}" />
+                <select id="gKwFilter" class="input input-xs">
+                  <option value="ALL" ${ui.kwFilter === 'ALL' ? 'selected' : ''}>全部状态</option>
+                  <option value="ctr_bad" ${ui.kwFilter === 'ctr_bad' ? 'selected' : ''}>预期CTR低于平均</option>
+                  <option value="rel_bad" ${ui.kwFilter === 'rel_bad' ? 'selected' : ''}>文案相关性低于平均</option>
+                  <option value="lp_weak" ${ui.kwFilter === 'lp_weak' ? 'selected' : ''}>落地页体验待优(一般/差)</option>
+                  <option value="bud_lost" ${ui.kwFilter === 'bud_lost' ? 'selected' : ''}>预算损失 IS ≥ 10%</option>
+                  <option value="low_qs" ${ui.kwFilter === 'low_qs' ? 'selected' : ''}>低质量分 (≤6)</option>
+                </select>
+                <select id="gKwSort" class="input input-xs">
+                  <option value="spend" ${ui.kwSort === 'spend' ? 'selected' : ''}>按花费降序</option>
+                  <option value="qs" ${ui.kwSort === 'qs' ? 'selected' : ''}>按质量分升序(排雷)</option>
+                  <option value="bud_lost" ${ui.kwSort === 'bud_lost' ? 'selected' : ''}>按预算损失IS降序</option>
+                  <option value="rank_lost" ${ui.kwSort === 'rank_lost' ? 'selected' : ''}>按排名损失IS降序</option>
+                  <option value="abs_top" ${ui.kwSort === 'abs_top' ? 'selected' : ''}>按绝对页首%升序</option>
+                </select>
+              ` : ui.stTab === 'terms' ? `
+                <input id="gStQ" class="input input-xs" style="width:170px" placeholder="搜索词..." value="${A.esc(ui.stQ)}" />
+                <select id="gStType" class="input input-xs">
+                  <option value="ALL" ${ui.stType === 'ALL' ? 'selected' : ''}>全部词类</option>
+                  <option value="品牌词" ${ui.stType === '品牌词' ? 'selected' : ''}>品牌词</option>
+                  <option value="非品牌核心词" ${ui.stType === '非品牌核心词' ? 'selected' : ''}>非品牌核心词</option>
+                  <option value="竞品词" ${ui.stType === '竞品词' ? 'selected' : ''}>竞品词</option>
+                </select>
+              ` : `
+                <button id="btnCopyNeg" class="btn btn-sm btn-primary">复制高浪费词清单（用于否词）</button>
+              `}
+              <button class="btn btn-sm" onclick="DellaApp.nav('google','g_rsa')">进入 RSA 广告诊断表 (${rsaCnt}) →</button>
+            </div>
+          </div>
+
+          ${ui.stTab === 'keywords' ? `
+            <div style="padding:9px 16px;font-size:11.5px;color:var(--ink-2);background:var(--bg-subtle);border-bottom:1px solid var(--border)">
+              <strong>口径说明：</strong>「绝对页首%（Abs. Top %）」「Search IS」「排名损失 IS」与「质量分三子项」均为关键词原生粒度；Google Ads 原生 API 仅在系列层披露「预算损失 IS」，本表已自动关联每条关键词所属系列的真实 <b>预算损失 IS（系列级）</b> 以便同屏对照。
+            </div>
+          ` : ''}
+
+          <div class="table-wrap">
+            ${ui.stTab === 'keywords' ? `
+              <table class="dt compact">
+                <thead>
+                  <tr>
+                    <th>关键词 / 匹配 / 广告组</th>
+                    <th class="num">花费 / ROAS</th>
+                    <th class="num">绝对页首%</th>
+                    <th class="num">Search IS</th>
+                    <th class="num">预算损失 IS<span class="muted" style="font-weight:400">(系列)</span></th>
+                    <th class="num">排名损失 IS</th>
+                    <th class="num">质量分</th>
+                    <th>预期 CTR</th>
+                    <th>广告相关性</th>
+                    <th>落地页体验</th>
+                    <th>核心瓶颈定位</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${fKws.map(k => {
+                    const bBad = k.qs_bottleneck && (k.qs_bottleneck.includes('差') || k.qs_bottleneck.includes('一般'));
+                    return `<tr>
+                      <td style="max-width:210px;white-space:normal">
+                        <strong>${A.esc(k.keyword)}</strong> <span class="pill pill-neutral" style="font-size:9.5px;padding:0 5px">${A.esc(k.match || k.match_type || '')}</span>
+                        <div class="muted trunc" style="font-size:10px" title="${A.esc(k.campaign)}">${A.esc(k.ad_group || '')} · ${A.esc(k.campaign)}</div>
+                      </td>
+                      <td class="num"><strong>${A.fmtUsd(k.spend)}</strong><div class="muted" style="font-size:10px">ROAS ${A.fmtRoas(k.roas)}</div></td>
+                      <td class="num ${(k.abs_top_pct || 0) < 40 && (k.spend || 0) > 100 ? 'neg' : ''}"><strong>${k.abs_top_pct != null ? A.fmtPct(k.abs_top_pct, 1) : '—'}</strong><div class="muted" style="font-size:10px">页首 ${k.top_pct != null ? A.fmtPct(k.top_pct, 0) : '—'}</div></td>
+                      <td class="num">${k.search_is != null ? A.fmtPct(k.search_is, 1) : '—'}</td>
+                      <td class="num ${(k.budget_lost_is || 0) >= 10 ? 'neg' : ''}"><strong>${k.budget_lost_is != null ? A.fmtPct(k.budget_lost_is, 1) : '—'}</strong></td>
+                      <td class="num ${(k.rank_lost_is || 0) >= 35 ? 'neg' : ''}">${k.rank_lost_is != null ? A.fmtPct(k.rank_lost_is, 1) : '—'}</td>
+                      <td class="num">${k.qs != null ? `<span class="pill ${k.qs >= 8 ? 'pill-pos' : k.qs <= 5 ? 'pill-neg' : 'pill-warn'}">${k.qs}/10</span>` : '<span class="muted">—</span>'}</td>
+                      <td>${qsSubPill(k.qs_ctr)}</td>
+                      <td>${qsSubPill(k.qs_rel)}</td>
+                      <td>${qsSubPill(k.qs_lp)}</td>
+                      <td><span class="pill ${bBad ? 'pill-neg' : k.qs_bottleneck === '健康高分' ? 'pill-pos' : 'pill-neutral'}" style="font-size:10.5px">${A.esc(k.qs_bottleneck || '—')}</span></td>
+                    </tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            ` : ui.stTab === 'terms' ? `
+              <table class="dt">
+                <thead><tr><th>搜索词</th><th>分类</th><th>渠道</th><th class="num">花费</th><th class="num">曝光</th><th class="num">点击 / CTR</th><th class="num">转化</th><th class="num">转化价值</th><th class="num">ROAS</th><th class="num">CPA</th></tr></thead>
+                <tbody>
+                  ${fTerms.map(t => `<tr>
+                    <td><strong>${A.esc(t.term)}</strong></td>
+                    <td><span class="pill ${t.type === '品牌词' ? 'pill-info' : t.type === '竞品词' ? 'pill-warn' : 'pill-neutral'}">${A.esc(t.type)}</span></td>
+                    <td class="muted">${A.esc(t.channels)}</td>
+                    <td class="num"><strong>${A.fmtUsd(t.spend)}</strong></td>
+                    <td class="num">${A.fmtNum(t.impressions)}</td>
+                    <td class="num">${A.fmtNum(t.clicks)} (${A.fmtPct(t.ctr, 1)})</td>
+                    <td class="num">${A.fmtNum(t.conversions, 1)}</td>
+                    <td class="num">${A.fmtUsd(t.conv_value)}</td>
+                    <td class="num ${t.roas >= 5 ? 'pos' : t.roas < 2 ? 'neg' : ''}"><strong>${A.fmtRoas(t.roas)}</strong></td>
+                    <td class="num">${t.cpa != null ? A.fmtUsd(t.cpa) : '—'}</td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            ` : `
+              <table class="dt">
+                <thead><tr><th>高花费零转化搜索词</th><th>分类</th><th>触发广告系列</th><th class="num">浪费花费</th><th class="num">点击</th><th class="num">CPC</th><th class="num">曝光</th><th>窗口</th></tr></thead>
+                <tbody>
+                  ${waste.map(w => `<tr>
+                    <td><strong class="neg">${A.esc(w.term)}</strong></td>
+                    <td><span class="pill pill-neutral">${A.esc(w.type)}</span></td>
+                    <td style="max-width:260px"><span class="trunc" style="display:block">${A.esc(w.campaign)}</span></td>
+                    <td class="num neg"><strong>${A.fmtUsd(w.spend)}</strong></td>
+                    <td class="num">${A.fmtNum(w.clicks)}</td>
+                    <td class="num">${A.fmtUsd(w.cpc, 2)}</td>
+                    <td class="num">${A.fmtNum(w.impressions)}</td>
+                    <td><span class="pill pill-neg">${A.esc(w.window)}</span></td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            `}
+          </div>
+        </div>
+
+        <!-- Search Term Type Summary + Intent Clusters -->
         <div class="grid-4">
           ${byType.map(b => `
             <div class="kpi-card">
@@ -519,7 +704,6 @@ window.DellaGoogleWb = (() => {
           </div>
         </div>
 
-        <!-- Intent Clusters -->
         ${intents.length ? `
         <div class="panel">
           <div class="panel-head"><div><h2 class="panel-title">消费者搜索需求意图聚类（12月MTD）</h2><div class="panel-sub">看懂 DELLA 消费者带着什么具体诉求进站</div></div></div>
@@ -539,94 +723,204 @@ window.DellaGoogleWb = (() => {
             </div>
           </div>
         </div>` : ''}
-
-        <!-- Sub-tabs: Search Terms / Waste Audit / Keywords -->
-        <div class="panel">
-          <div class="panel-head">
-            <div class="seg-tabs">
-              <button class="seg-tab ${ui.stTab === 'terms' ? 'active' : ''}" data-sttab="terms">全部搜索词 (${terms.length})</button>
-              <button class="seg-tab ${ui.stTab === 'waste' ? 'active' : ''}" data-sttab="waste">高花费零转化止损 (${waste.length})</button>
-              <button class="seg-tab ${ui.stTab === 'keywords' ? 'active' : ''}" data-sttab="keywords">投放关键词质量分与 IS (${kws.length})</button>
-            </div>
-            <div class="panel-tools">
-              ${ui.stTab === 'terms' ? `
-                <input id="gStQ" class="input input-xs" style="width:170px" placeholder="搜索词..." value="${A.esc(ui.stQ)}" />
-                <select id="gStType" class="input input-xs">
-                  <option value="ALL" ${ui.stType === 'ALL' ? 'selected' : ''}>全部词类</option>
-                  <option value="品牌词" ${ui.stType === '品牌词' ? 'selected' : ''}>品牌词</option>
-                  <option value="非品牌核心词" ${ui.stType === '非品牌核心词' ? 'selected' : ''}>非品牌核心词</option>
-                  <option value="竞品词" ${ui.stType === '竞品词' ? 'selected' : ''}>竞品词</option>
-                </select>
-              ` : ''}
-              ${ui.stTab === 'waste' ? `<button id="btnCopyNeg" class="btn btn-sm btn-primary">复制高浪费词清单（用于否词）</button>` : ''}
-            </div>
-          </div>
-
-          <div class="table-wrap">
-            ${ui.stTab === 'terms' ? `
-              <table class="dt">
-                <thead><tr><th>搜索词</th><th>分类</th><th>渠道</th><th class="num">花费</th><th class="num">曝光</th><th class="num">点击 / CTR</th><th class="num">转化</th><th class="num">转化价值</th><th class="num">ROAS</th><th class="num">CPA</th></tr></thead>
-                <tbody>
-                  ${fTerms.map(t => `<tr>
-                    <td><strong>${A.esc(t.term)}</strong></td>
-                    <td><span class="pill ${t.type === '品牌词' ? 'pill-info' : t.type === '竞品词' ? 'pill-warn' : 'pill-neutral'}">${A.esc(t.type)}</span></td>
-                    <td class="muted">${A.esc(t.channels)}</td>
-                    <td class="num"><strong>${A.fmtUsd(t.spend)}</strong></td>
-                    <td class="num">${A.fmtNum(t.impressions)}</td>
-                    <td class="num">${A.fmtNum(t.clicks)} (${A.fmtPct(t.ctr, 1)})</td>
-                    <td class="num">${A.fmtNum(t.conversions, 1)}</td>
-                    <td class="num">${A.fmtUsd(t.conv_value)}</td>
-                    <td class="num ${t.roas >= 5 ? 'pos' : t.roas < 2 ? 'neg' : ''}"><strong>${A.fmtRoas(t.roas)}</strong></td>
-                    <td class="num">${t.cpa != null ? A.fmtUsd(t.cpa) : '—'}</td>
-                  </tr>`).join('')}
-                </tbody>
-              </table>
-            ` : ui.stTab === 'waste' ? `
-              <table class="dt">
-                <thead><tr><th>高花费零转化搜索词</th><th>分类</th><th>触发广告系列</th><th class="num">浪费花费</th><th class="num">点击</th><th class="num">CPC</th><th class="num">曝光</th><th>窗口</th></tr></thead>
-                <tbody>
-                  ${waste.map(w => `<tr>
-                    <td><strong class="neg">${A.esc(w.term)}</strong></td>
-                    <td><span class="pill pill-neutral">${A.esc(w.type)}</span></td>
-                    <td style="max-width:260px"><span class="trunc" style="display:block">${A.esc(w.campaign)}</span></td>
-                    <td class="num neg"><strong>${A.fmtUsd(w.spend)}</strong></td>
-                    <td class="num">${A.fmtNum(w.clicks)}</td>
-                    <td class="num">${A.fmtUsd(w.cpc, 2)}</td>
-                    <td class="num">${A.fmtNum(w.impressions)}</td>
-                    <td><span class="pill pill-neg">${A.esc(w.window)}</span></td>
-                  </tr>`).join('')}
-                </tbody>
-              </table>
-            ` : `
-              <table class="dt">
-                <thead><tr><th>关键词</th><th>匹配</th><th>系列</th><th class="num">质量分</th><th class="num">花费</th><th class="num">ROAS</th><th class="num">Search IS</th><th class="num">页首展示%</th><th class="num">排名损失 IS</th></tr></thead>
-                <tbody>
-                  ${kws.map(k => `<tr>
-                    <td><strong>${A.esc(k.keyword)}</strong></td>
-                    <td><span class="pill pill-neutral">${A.esc(k.match_type)}</span></td>
-                    <td style="max-width:220px"><span class="trunc" style="display:block">${A.esc(k.campaign)}</span></td>
-                    <td class="num">${k.qs != null ? `<span class="pill ${k.qs >= 7 ? 'pill-pos' : k.qs <= 4 ? 'pill-neg' : 'pill-warn'}">${k.qs}/10</span>` : '—'}</td>
-                    <td class="num"><strong>${A.fmtUsd(k.spend)}</strong></td>
-                    <td class="num"><strong>${A.fmtRoas(k.roas)}</strong></td>
-                    <td class="num">${k.search_is != null ? A.fmtPct(k.search_is, 1) : '—'}</td>
-                    <td class="num">${k.top_pct != null ? A.fmtPct(k.top_pct, 1) : '—'}</td>
-                    <td class="num ${k.rank_lost_is > 30 ? 'neg' : ''}">${k.rank_lost_is != null ? A.fmtPct(k.rank_lost_is, 1) : '—'}</td>
-                  </tr>`).join('')}
-                </tbody>
-              </table>
-            `}
-          </div>
-        </div>
       </div>
     `;
 
     root.querySelectorAll('[data-sttab]').forEach(b => b.addEventListener('click', () => { ui.stTab = b.dataset.sttab; renderSearchTerms(root, state); }));
+    root.querySelectorAll('[data-kwquick]').forEach(c => c.addEventListener('click', () => {
+      ui.stTab = 'keywords';
+      ui.kwFilter = ui.kwFilter === c.dataset.kwquick ? 'ALL' : c.dataset.kwquick;
+      renderSearchTerms(root, state);
+    }));
+    root.querySelector('#gKwQ')?.addEventListener('input', e => { ui.kwQ = e.target.value; renderSearchTerms(root, state); });
+    root.querySelector('#gKwFilter')?.addEventListener('change', e => { ui.kwFilter = e.target.value; renderSearchTerms(root, state); });
+    root.querySelector('#gKwSort')?.addEventListener('change', e => { ui.kwSort = e.target.value; renderSearchTerms(root, state); });
     root.querySelector('#gStQ')?.addEventListener('input', e => { ui.stQ = e.target.value; renderSearchTerms(root, state); });
     root.querySelector('#gStType')?.addEventListener('change', e => { ui.stType = e.target.value; renderSearchTerms(root, state); });
     root.querySelector('#btnCopyNeg')?.addEventListener('click', () => {
       const txt = waste.map(w => w.term).join('\n');
       navigator.clipboard?.writeText(txt).then(() => A.toast(`已复制 ${waste.length} 个零转化搜索词，可直接粘贴到 Google Ads 否词列表`));
     });
+  }
+
+  /* ---------- 06. 专门的 RSA 广告层级诊断表（Ad Strength / 覆盖度 / CTR·CVR·ROAS / 低效文案定位） ---------- */
+  function renderRsaDiagnostics(root, state) {
+    const A = DellaApp;
+    const rsa = state.data.google.rsa || {};
+    const allAds = rsa.ads || [];
+    const list = allAds.filter(a => {
+      if (ui.rsaFilter === 'weak') return a.strength_tone === 'neg' || a.strength_tone === 'warn';
+      if (ui.rsaFilter === 'low_cov') return a.h_active < 12 || a.d_active < 4;
+      if (ui.rsaFilter === 'strong') return a.strength_tone === 'pos' || a.strength_tone === 'info';
+      return true;
+    });
+
+    const weakCnt = allAds.filter(a => a.strength_tone === 'neg').length;
+    const lowCovCnt = allAds.filter(a => a.h_active < 12 || a.d_active < 4).length;
+    const totalLowCopies = allAds.reduce((s, a) => s + (a.low_copy_cnt || 0), 0);
+    const avgCov = allAds.length ? allAds.reduce((s, a) => s + (a.cov_pct || 0), 0) / allAds.length : 0;
+
+    root.innerHTML = `
+      <div class="stack">
+        <div class="grid-4">
+          <div class="kpi-card">
+            <div class="kpi-label"><span>在投 / 活跃 RSA 广告数</span><span class="pill pill-info">12月MTD</span></div>
+            <div class="kpi-val">${allAds.length} 条</div>
+            <div class="kpi-sub">覆盖全部搜索广告系列与细分产品组</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label"><span>偏弱 / 急需优化 RSA</span><span class="pill ${weakCnt > 0 ? 'pill-neg' : 'pill-pos'}">${weakCnt} 条高优</span></div>
+            <div class="kpi-val ${weakCnt > 0 ? 'neg' : 'pos'}">${weakCnt} 条</div>
+            <div class="kpi-sub">槽位覆盖不足或高消耗零转化广告</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label"><span>平均标题/描述槽位覆盖度</span><span class="pill ${lowCovCnt > 0 ? 'pill-warn' : 'pill-pos'}">${lowCovCnt} 条未填满</span></div>
+            <div class="kpi-val">${avgCov.toFixed(0)}%</div>
+            <div class="kpi-sub">标准满槽：15 条标题 + 4 条描述</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label"><span>定位低效标题 / 描述</span><span class="pill pill-neg">待替换</span></div>
+            <div class="kpi-val neg">${totalLowCopies} 条</div>
+            <div class="kpi-sub">低于同广告均值 CTR 72% 或高花零转文案</div>
+          </div>
+        </div>
+
+        <div class="callout">
+          <strong>口径与 API 边界说明：</strong>${A.esc(rsa.api_note || '')}
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title">RSA 搜索广告层级诊断表（点击任意行展开逐条标题/描述实测与低效文案定位）</h2>
+              <div class="panel-sub">一眼排查 Ad Strength 综合效力、标题/描述覆盖度、CTR/CVR/ROAS 与具体拖后腿文案</div>
+            </div>
+            <div class="panel-tools">
+              <div class="seg-tabs">
+                <button class="seg-tab ${ui.rsaFilter === 'ALL' ? 'active' : ''}" data-rsaf="ALL">全部 (${allAds.length})</button>
+                <button class="seg-tab ${ui.rsaFilter === 'weak' ? 'active' : ''}" data-rsaf="weak">偏弱/待优化</button>
+                <button class="seg-tab ${ui.rsaFilter === 'low_cov' ? 'active' : ''}" data-rsaf="low_cov">槽位未满 (&lt;12标题)</button>
+                <button class="seg-tab ${ui.rsaFilter === 'strong' ? 'active' : ''}" data-rsaf="strong">优秀/良好标杆</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="dt">
+              <thead>
+                <tr>
+                  <th>RSA 广告组 / 所属系列</th>
+                  <th>综合效力 (Ad Strength)</th>
+                  <th class="num">标题覆盖</th>
+                  <th class="num">描述覆盖</th>
+                  <th class="num">曝光 / 点击</th>
+                  <th class="num">CTR</th>
+                  <th class="num">CVR</th>
+                  <th class="num">包络花费 / 转化</th>
+                  <th class="num">ROAS</th>
+                  <th>低效文案定位与优化动作</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${list.map(a => {
+                  const sCls = a.strength_tone === 'pos' ? 'pill-pos' : a.strength_tone === 'info' ? 'pill-info' : a.strength_tone === 'warn' ? 'pill-warn' : 'pill-neg';
+                  const hExtra = a.h_total > 15 ? `<div class="muted" style="font-size:10px">含历史/ACA共${a.h_total}</div>` : '';
+                  return `<tr class="clickable" data-open-rsa="${A.esc(a.ad_id)}">
+                    <td style="max-width:230px">
+                      <strong>${A.esc(a.ad_group)}</strong> <span class="mono muted" style="font-size:10.5px">#${A.esc(a.ad_id.slice(-6))}</span>
+                      <div class="muted trunc" style="font-size:10.5px" title="${A.esc(a.campaign)}">${A.esc(a.campaign)}</div>
+                    </td>
+                    <td><span class="pill ${sCls}">${A.esc(a.strength)}</span></td>
+                    <td class="num ${a.h_active < 10 ? 'neg' : a.h_active >= 13 ? 'pos' : ''}"><strong>${a.h_active}/15</strong>${hExtra}</td>
+                    <td class="num ${a.d_active < 4 ? 'warn' : 'pos'}"><strong>${a.d_active}/4</strong></td>
+                    <td class="num">${A.fmtNum(a.imp)}<div class="muted" style="font-size:10.5px">${A.fmtNum(a.clicks)} 点击</div></td>
+                    <td class="num"><strong>${A.fmtPct(a.ctr, 2)}</strong></td>
+                    <td class="num ${a.cvr === 0 && a.spend >= 200 ? 'neg' : ''}"><strong>${A.fmtPct(a.cvr, 2)}</strong></td>
+                    <td class="num"><strong>${A.fmtUsd(a.spend)}</strong><div class="muted" style="font-size:10.5px">${A.fmtNum(a.conv, 1)} 单</div></td>
+                    <td class="num ${a.roas >= 5 ? 'pos' : a.roas < 2 && a.spend >= 150 ? 'neg' : ''}"><strong>${A.fmtRoas(a.roas)}</strong></td>
+                    <td style="max-width:270px;font-size:11.5px;line-height:1.45">
+                      ${a.low_copy_cnt > 0 ? `<span class="pill pill-neg" style="font-size:10px;padding:0 5px;margin-right:4px">${a.low_copy_cnt} 条低效文案</span>` : ''}
+                      <span>${A.esc(a.diagnosis)}</span>
+                      <div style="color:var(--brand);font-weight:600;margin-top:2px">点击查看逐条标题与描述 →</div>
+                    </td>
+                  </tr>`;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+
+    root.querySelectorAll('[data-rsaf]').forEach(b => b.addEventListener('click', () => { ui.rsaFilter = b.dataset.rsaf; renderRsaDiagnostics(root, state); }));
+    root.querySelectorAll('[data-open-rsa]').forEach(tr => tr.addEventListener('click', () => {
+      const adObj = allAds.find(x => x.ad_id === tr.dataset.openRsa);
+      if (adObj) openRsaModal(adObj);
+    }));
+  }
+
+  function openRsaModal(a) {
+    const A = DellaApp;
+    const allCopies = [...(a.headlines || []), ...(a.descriptions || [])];
+    const lowCopies = allCopies.filter(x => x.verdict && x.verdict.startsWith('低效'));
+
+    const renderCopyTable = (items, title) => `
+      <div class="panel">
+        <div class="panel-head">
+          <div><h3 class="panel-title">${title}（共 ${items.length} 条 · 本广告均值 CTR ${A.fmtPct(a.bench_ctr, 2)}）</h3></div>
+        </div>
+        <div class="table-wrap" style="max-height:280px;overflow-y:auto">
+          <table class="dt compact">
+            <thead><tr><th>文案内容</th><th class="num">曝光</th><th class="num">点击</th><th class="num">CTR</th><th class="num">CVR</th><th class="num">关联花费</th><th class="num">ROAS</th><th class="num">活跃天</th><th>诊断</th></tr></thead>
+            <tbody>
+              ${items.map(it => {
+                const vCls = it.verdict.startsWith('低效') ? 'pill-neg' : it.verdict === '高点击标杆' ? 'pill-pos' : 'pill-neutral';
+                return `<tr>
+                  <td style="max-width:290px;white-space:normal"><strong>${A.esc(it.text)}</strong></td>
+                  <td class="num">${A.fmtNum(it.imp)}</td>
+                  <td class="num">${A.fmtNum(it.clicks)}</td>
+                  <td class="num ${it.verdict.includes('低CTR') ? 'neg' : it.verdict === '高点击标杆' ? 'pos' : ''}"><strong>${A.fmtPct(it.ctr, 2)}</strong></td>
+                  <td class="num">${A.fmtPct(it.cvr, 2)}</td>
+                  <td class="num">${A.fmtUsd(it.spend)}</td>
+                  <td class="num">${A.fmtRoas(it.roas)}</td>
+                  <td class="num">${it.days}d</td>
+                  <td><span class="pill ${vCls}" style="font-size:10px;padding:1px 5px">${A.esc(it.verdict)}</span></td>
+                </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    const body = `
+      <div class="stack">
+        <div class="callout ${a.strength_tone}">
+          <strong>综合效力【${A.esc(a.strength)}】· 诊断结论：</strong>${A.esc(a.diagnosis)}
+          ${lowCopies.length ? `<button id="btnCopyWeakRsa" class="btn btn-xs" style="margin-left:10px">复制 ${lowCopies.length} 条低效文案</button>` : ''}
+        </div>
+        <div class="grid-4">
+          <div class="kpi-card"><div class="kpi-label">标题 / 描述覆盖</div><div class="kpi-val" style="font-size:18px">${a.h_active}/15 · ${a.d_active}/4</div><div class="kpi-sub">槽位覆盖度 ${a.cov_pct}%</div></div>
+          <div class="kpi-card"><div class="kpi-label">CTR / CVR</div><div class="kpi-val" style="font-size:18px">${A.fmtPct(a.ctr, 2)} / ${A.fmtPct(a.cvr, 2)}</div><div class="kpi-sub">点击 ${A.fmtNum(a.clicks)} · 转化 ${A.fmtNum(a.conv, 1)}</div></div>
+          <div class="kpi-card"><div class="kpi-label">ROAS / CPA</div><div class="kpi-val" style="font-size:18px">${A.fmtRoas(a.roas)}</div><div class="kpi-sub">CPA ${a.cpa != null ? A.fmtUsd(a.cpa) : '—'}</div></div>
+          <div class="kpi-card"><div class="kpi-label">定位低效文案</div><div class="kpi-val ${lowCopies.length ? 'neg' : 'pos'}" style="font-size:18px">${lowCopies.length} 条</div><div class="kpi-sub">对比本广告基准 CTR ${A.fmtPct(a.bench_ctr, 2)}</div></div>
+        </div>
+        ${renderCopyTable(a.headlines || [], '标题 Headlines 逐条表现')}
+        ${renderCopyTable(a.descriptions || [], '描述 Descriptions 逐条表现')}
+      </div>
+    `;
+
+    A.openModal(
+      `RSA 诊断 · ${a.ad_group} (Ad #${a.ad_id})`,
+      `系列：${a.campaign}`,
+      body,
+      el => {
+        el.querySelector('#btnCopyWeakRsa')?.addEventListener('click', () => {
+          const txt = lowCopies.map(x => `[${x.type}|${x.verdict}|CTR ${x.ctr}%] ${x.text}`).join('\n');
+          navigator.clipboard?.writeText(txt).then(() => A.toast(`已复制 ${lowCopies.length} 条低效文案`));
+        });
+      }
+    );
   }
 
   /* ---------- 06. Feed 与 GMC 价格分析 ---------- */

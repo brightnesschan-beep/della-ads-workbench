@@ -538,5 +538,83 @@ window.DellaCharts = (() => {
     return chart;
   }
 
-  return { mount, disposeAll, renderTrend, renderSkuQuadrant, renderHBar, renderVideoCurve, renderHeatmap, renderRegionBtuHeatmap, renderStateProfitBubble };
+  /* 8. Stacked Daily TOF / MOF / BOF Funnel Spend Trend */
+  function renderStackedFunnelTrend(elId, dailyTrend) {
+    const t = themeTokens();
+    const dates = dailyTrend.map(r => (r.d || '').slice(5));
+    return mount(elId, {
+      backgroundColor: 'transparent',
+      tooltip: {
+        trigger: 'axis',
+        axisPointer: { type: 'shadow' },
+        backgroundColor: t.surface,
+        borderColor: t.border,
+        textStyle: { color: t.ink1, fontSize: 12 },
+        formatter: params => {
+          const tot = params.reduce((s, p) => s + (Number(p.value) || 0), 0);
+          const rows = params.map(p => {
+            const pct = tot > 0 ? ((Number(p.value) || 0) / tot * 100).toFixed(1) : '0.0';
+            return `<div>${p.marker} ${p.seriesName}: <b>$${Math.round(p.value || 0).toLocaleString()}</b> (${pct}%)</div>`;
+          }).join('');
+          return `<div style="font-weight:700;margin-bottom:4px">${params[0]?.axisValue} · 合计 $${Math.round(tot).toLocaleString()}</div>${rows}`;
+        },
+      },
+      legend: { top: 0, left: 0, textStyle: { color: t.ink2, fontSize: 11.5 } },
+      grid: { top: 38, left: 58, right: 16, bottom: 28 },
+      xAxis: {
+        type: 'category', data: dates,
+        axisLabel: { color: t.ink3, fontSize: 11 },
+        axisLine: { lineStyle: { color: t.border } },
+      },
+      yAxis: {
+        type: 'value',
+        axisLabel: { color: t.ink3, fontSize: 11, formatter: v => '$' + Number(v).toLocaleString() },
+        splitLine: { lineStyle: { color: t.border, type: 'dashed' } },
+      },
+      series: [
+        { name: 'BOF 收割层', type: 'bar', stack: 'f', barMaxWidth: 18, itemStyle: { color: '#059669' }, data: dailyTrend.map(r => r.bof || 0) },
+        { name: 'MOF 承接层', type: 'bar', stack: 'f', barMaxWidth: 18, itemStyle: { color: '#2563eb' }, data: dailyTrend.map(r => r.mof || 0) },
+        { name: 'TOF 种草层', type: 'bar', stack: 'f', barMaxWidth: 18, itemStyle: { color: '#d97706', borderRadius: [3, 3, 0, 0] }, data: dailyTrend.map(r => r.tof || 0) },
+      ],
+    });
+  }
+
+  /* 9. YouTube Video 25% -> 50% -> 75% -> 100% Quartile Retention Curve */
+  function renderQuartileRetention(elId, { p25, p50, p75, p100, title }) {
+    const t = themeTokens();
+    return mount(elId, {
+      backgroundColor: 'transparent',
+      tooltip: {
+        trigger: 'axis',
+        backgroundColor: t.surface, borderColor: t.border,
+        textStyle: { color: t.ink1, fontSize: 12 },
+        formatter: p => `${p[0].axisValue} 播放留存：<b>${p[0].value != null ? p[0].value + '%' : '—'}</b>`,
+      },
+      grid: { top: 24, left: 46, right: 18, bottom: 28 },
+      xAxis: {
+        type: 'category',
+        data: ['起播(0%)', '25%', '50%', '75%', '完播(100%)'],
+        axisLabel: { color: t.ink2, fontSize: 11, interval: 0 },
+        axisLine: { lineStyle: { color: t.border } },
+      },
+      yAxis: {
+        type: 'value', min: 0, max: 105,
+        axisLabel: { color: t.ink3, fontSize: 11, formatter: v => (v <= 100 ? v + '%' : '') },
+        splitLine: { lineStyle: { color: t.border, type: 'dashed' } },
+      },
+      series: [{
+        name: title || '播放留存',
+        type: 'line',
+        smooth: 0.25,
+        symbolSize: 8,
+        lineStyle: { width: 2.6, color: '#dc2626' },
+        itemStyle: { color: '#dc2626' },
+        areaStyle: { color: 'rgba(220, 38, 38, 0.12)' },
+        label: { show: true, position: 'top', formatter: p => (p.value != null ? p.value + '%' : ''), color: t.ink1, fontSize: 11, fontWeight: 700 },
+        data: [100, p25, p50, p75, p100],
+      }],
+    });
+  }
+
+  return { mount, disposeAll, renderTrend, renderSkuQuadrant, renderHBar, renderVideoCurve, renderHeatmap, renderRegionBtuHeatmap, renderStateProfitBubble, renderStackedFunnelTrend, renderQuartileRetention };
 })();

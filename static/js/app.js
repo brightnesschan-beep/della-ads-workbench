@@ -26,12 +26,15 @@ window.DellaApp = (() => {
         { id: 'g_overview', idx: '01', name: '投放经营总览', group: '核心经营' },
         { id: 'g_campaigns', idx: '02', name: 'Campaign 管理', group: '核心经营' },
         { id: 'g_pmax', idx: '03', name: 'PMax 深度分析', group: '核心经营' },
-        { id: 'g_products', idx: '04', name: '商品投放与盈利', group: '商品与流量' },
-        { id: 'g_search', idx: '05', name: '搜索词分析', group: '商品与流量' },
-        { id: 'g_feed', idx: '06', name: 'Feed 与 GMC 价格分析', group: '商品与流量' },
-        { id: 'g_geo', idx: '07', name: '地区与天气分析', group: '地域与承接' },
-        { id: 'g_landing', idx: '08', name: '落地页站内行为', group: '地域与承接' },
-        { id: 'g_changes', idx: '09', name: '投放变更记录', group: '运营复盘' },
+        { id: 'g_funnel', idx: '04', name: '全漏斗结构 (TOF/MOF/BOF)', group: '核心经营' },
+        { id: 'g_search', idx: '05', name: '搜索词与关键词 (QS三子项)', group: '搜索与文案诊断' },
+        { id: 'g_rsa', idx: '06', name: 'RSA 广告层级诊断', group: '搜索与文案诊断' },
+        { id: 'g_products', idx: '07', name: '商品投放与盈利', group: '商品与视频灵感库' },
+        { id: 'g_youtube', idx: '08', name: 'YouTube 视频与灵感库', group: '商品与视频灵感库' },
+        { id: 'g_feed', idx: '09', name: 'Feed 与 GMC 价格分析', group: '商品与视频灵感库' },
+        { id: 'g_geo', idx: '10', name: '地区与天气分析', group: '地域与承接' },
+        { id: 'g_landing', idx: '11', name: '落地页站内行为', group: '地域与承接' },
+        { id: 'g_changes', idx: '12', name: '投放变更记录', group: '运营复盘' },
       ],
     },
     meta: {
@@ -387,11 +390,15 @@ window.DellaApp = (() => {
     const p0ActionCnt = (state.data?.action_center?.queues || [])
       .filter(q => q.priority === 'P0')
       .reduce((s, q) => s + (q.items || []).length, 0);
+    const rsaWeakCnt = (state.data?.google?.rsa?.ads || []).filter(a => a.strength_tone === 'neg').length;
+    const ytCnt = (state.data?.google?.youtube?.videos || []).length;
     const badges = {
       action_center: p0ActionCnt > 0 ? { text: p0ActionCnt + ' P0急', cls: 'alert' } : null,
       sku_quad: q4Cnt > 0 ? { text: q4Cnt + ' 亏损', cls: 'alert' } : null,
       geo_prod: geoScaleCnt > 0 ? { text: geoScaleCnt + ' 州可放量', cls: 'ok' } : null,
       g_search: wasteCnt > 0 ? { text: wasteCnt + ' 浪费词', cls: 'alert' } : null,
+      g_rsa: rsaWeakCnt > 0 ? { text: rsaWeakCnt + ' 偏弱', cls: 'alert' } : null,
+      g_youtube: ytCnt > 0 ? { text: ytCnt + ' 视频', cls: 'ok' } : null,
       m_assets: { text: getAllCreatives().length + ' 条', cls: 'ok' },
       m_fatigue: fatigueCnt > 0 ? { text: fatigueCnt + ' 告警', cls: 'alert' } : null,
     };
