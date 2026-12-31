@@ -31,7 +31,7 @@ window.DellaApp = (() => {
         { id: 'g_rsa', idx: '06', name: 'RSA 广告层级诊断', group: '搜索与文案诊断' },
         { id: 'g_products', idx: '07', name: '商品投放与盈利', group: '商品与视频灵感库' },
         { id: 'g_youtube', idx: '08', name: 'YouTube 视频与灵感库', group: '商品与视频灵感库' },
-        { id: 'g_feed', idx: '09', name: 'Feed 与 GMC 价格分析', group: '商品与视频灵感库' },
+        { id: 'g_feed', idx: '09', name: 'GMC Feed 表现与诊断', group: '商品与视频灵感库' },
         { id: 'g_geo', idx: '10', name: '地区与天气分析', group: '地域与承接' },
         { id: 'g_landing', idx: '11', name: '落地页站内行为', group: '地域与承接' },
         { id: 'g_changes', idx: '12', name: '投放变更记录', group: '运营复盘' },
@@ -394,6 +394,7 @@ window.DellaApp = (() => {
       .reduce((s, q) => s + (q.items || []).length, 0);
     const rsaWeakCnt = (state.data?.google?.rsa?.ads || []).filter(a => a.strength_tone === 'neg').length;
     const ytCnt = (state.data?.google?.youtube?.videos || []).length;
+    const feedVilCnt = ((state.data?.google?.feed?.buckets || []).find(b => b.key === 'Villains') || {}).cnt || 0;
     const mNoExcCnt = (state.data?.meta?.audience_packages?.adset_audit || []).filter(a => !a.has_buyer_exc).length;
     const mDisappCnt = (state.data?.meta?.changes?.events || []).filter(e => e.category === '广告拒登').length;
     const badges = {
@@ -403,6 +404,7 @@ window.DellaApp = (() => {
       g_search: wasteCnt > 0 ? { text: wasteCnt + ' 浪费词', cls: 'alert' } : null,
       g_rsa: rsaWeakCnt > 0 ? { text: rsaWeakCnt + ' 偏弱', cls: 'alert' } : null,
       g_youtube: ytCnt > 0 ? { text: ytCnt + ' 视频', cls: 'ok' } : null,
+      g_feed: feedVilCnt > 0 ? { text: feedVilCnt + ' 吸血品', cls: 'alert' } : null,
       m_assets: { text: getAllCreatives().length + ' 条', cls: 'ok' },
       m_fatigue: fatigueCnt > 0 ? { text: fatigueCnt + ' 告警', cls: 'alert' } : null,
       m_audience: mNoExcCnt > 0 ? { text: mNoExcCnt + ' 漏排', cls: 'alert' } : null,

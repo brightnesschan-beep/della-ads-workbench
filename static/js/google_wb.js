@@ -24,7 +24,7 @@ window.DellaGoogleWb = (() => {
       g_search: renderSearchTerms,
       g_rsa: renderRsaDiagnostics,
       g_youtube: (r, s) => window.DellaGoogleYtFunnel.renderYouTube(r, s),
-      g_feed: renderFeed,
+      g_feed: (r, s) => window.DellaGoogleFeed.render(r, s),
       g_geo: renderGeoWeather,
       g_landing: renderLandingPages,
       g_changes: renderChanges,
@@ -1141,122 +1141,6 @@ window.DellaGoogleWb = (() => {
         });
       }
     );
-  }
-
-  /* ---------- 06. Feed 与 GMC 价格分析 ---------- */
-  function renderFeed(root, state) {
-    const A = DellaApp;
-    const F = state.data.google.feed || {};
-    const dist = F.position_dist || {};
-    const items = (F.items || []).filter(it => ui.feedPos === 'ALL' || it.position === ui.feedPos);
-
-    root.innerHTML = `
-      <div class="stack">
-        <div class="grid-4">
-          <div class="kpi-card">
-            <div class="kpi-label">Shopify 在售商品 / Feed 覆盖率</div>
-            <div class="kpi-val">${A.fmtPct(F.coverage_pct, 1)}</div>
-            <div class="kpi-sub">活跃投放 ${F.served_shopping_skus} / Shopify 在售 ${F.shopify_active_products} 款</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">GMC 价格竞争力监控 SKU</div>
-            <div class="kpi-val">${F.gmc_priced_skus}</div>
-            <div class="kpi-sub">GMC ID: ${A.esc(F.merchant_id)} · ${A.esc(F.report_date)}</div>
-          </div>
-          <div class="kpi-card" style="border-color:var(--warn-border)">
-            <div class="kpi-label"><span class="warn">高于市场基准价（曝光受限风险）</span></div>
-            <div class="kpi-val warn">${dist.ABOVE_BENCHMARK || 0} 款</div>
-            <div class="kpi-sub">持平 ${dist.AT_BENCHMARK || 0} 款 · 低于基准（优势） ${dist.BELOW_BENCHMARK || 0} 款</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">近期竞品降价事件监控</div>
-            <div class="kpi-val">${(F.price_drops || []).length} 起</div>
-            <div class="kpi-sub">覆盖 MrCool / Costway / Senville 等</div>
-          </div>
-        </div>
-
-        <div class="callout warn">
-          <strong>Feed 覆盖与曝光不足诊断：</strong>
-          Shopify 在售商品共 <b>${F.shopify_active_products}</b> 款（含配件与多变体），当前 Google Shopping/PMax 有实际曝光记录约 <b>${F.served_shopping_skus}</b> 款；GMC <b>${dist.ABOVE_BENCHMARK || 0}</b> 款商品售价高于市场基准价，易导致 Shopping 竞价展示份额下降或「僵尸商品」零曝光。注：实时商品拒登原因明细需在 GMC 后台核对诊断页。
-        </div>
-
-        <div class="grid-2">
-          <!-- Keyword SERP benchmark -->
-          <div class="panel">
-            <div class="panel-head"><div><h2 class="panel-title">核心大词 Google Shopping SERP 价格定位</h2><div class="panel-sub">对比 DELLA 最低价与市场中位价、均价及排名</div></div></div>
-            <div class="table-wrap">
-              <table class="dt">
-                <thead><tr><th>核心大词</th><th class="num">DELLA 最佳排名</th><th class="num">DELLA 最低价</th><th class="num">市场中位价</th><th class="num">市场最低价</th><th class="num">降价竞品</th></tr></thead>
-                <tbody>
-                  ${(F.keyword_serp || []).map(k => `<tr>
-                    <td><strong>${A.esc(k.keyword)}</strong></td>
-                    <td class="num">${k.own_rank != null ? '#' + k.own_rank : '未进前页'}</td>
-                    <td class="num"><strong>${A.fmtUsd(k.own_min)}</strong></td>
-                    <td class="num">${A.fmtUsd(k.mkt_med)}</td>
-                    <td class="num muted">${A.fmtUsd(k.mkt_min)}</td>
-                    <td class="num">${k.price_drops > 0 ? `<span class="pill pill-warn">${k.price_drops}款降价</span>` : '0'}</td>
-                  </tr>`).join('')}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          <!-- Recent competitor price drops -->
-          <div class="panel">
-            <div class="panel-head"><div><h2 class="panel-title">近 24h 竞品 Shopping 降价预警</h2><div class="panel-sub">及时识别竞品促销对 DELLA Shopping CTR/CVR 的冲击</div></div></div>
-            <div class="table-wrap">
-              <table class="dt">
-                <thead><tr><th>竞品</th><th>商品</th><th class="num">原价</th><th class="num">现价</th><th class="num">跌幅</th></tr></thead>
-                <tbody>
-                  ${(F.price_drops || []).map(d => `<tr>
-                    <td><strong>${A.esc(d.competitor || '竞品')}</strong></td>
-                    <td style="max-width:220px"><span class="trunc" style="display:block">${A.esc(d.title)}</span></td>
-                    <td class="num muted">${A.fmtUsd(d.prev_price)}</td>
-                    <td class="num"><strong>${A.fmtUsd(d.price)}</strong></td>
-                    <td class="num neg"><strong>${d.drop_pct != null ? d.drop_pct.toFixed(1) + '%' : '—'}</strong></td>
-                  </tr>`).join('')}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-
-        <!-- GMC Competitiveness Items -->
-        <div class="panel">
-          <div class="panel-head">
-            <div><h2 class="panel-title">GMC 商品价格竞争力明细（${items.length} 款）</h2></div>
-            <div class="panel-tools">
-              <div class="seg-tabs">
-                <button class="seg-tab ${ui.feedPos === 'ALL' ? 'active' : ''}" data-fpos="ALL">全部</button>
-                <button class="seg-tab ${ui.feedPos === 'ABOVE_BENCHMARK' ? 'active' : ''}" data-fpos="ABOVE_BENCHMARK">高于基准 (${dist.ABOVE_BENCHMARK || 0})</button>
-                <button class="seg-tab ${ui.feedPos === 'AT_BENCHMARK' ? 'active' : ''}" data-fpos="AT_BENCHMARK">持平 (${dist.AT_BENCHMARK || 0})</button>
-                <button class="seg-tab ${ui.feedPos === 'BELOW_BENCHMARK' ? 'active' : ''}" data-fpos="BELOW_BENCHMARK">低于基准 (${dist.BELOW_BENCHMARK || 0})</button>
-              </div>
-            </div>
-          </div>
-          <div class="table-wrap">
-            <table class="dt">
-              <thead><tr><th>Offer ID</th><th>商品标题</th><th class="num">DELLA 报价</th><th class="num">GMC 基准价</th><th class="num">价差 %</th><th>价格定位</th></tr></thead>
-              <tbody>
-                ${items.slice(0, 60).map(it => {
-                  const pCls = it.position === 'BELOW_BENCHMARK' ? 'pill-pos' : it.position === 'ABOVE_BENCHMARK' ? 'pill-neg' : 'pill-neutral';
-                  return `<tr>
-                    <td class="mono">${A.esc(it.offer_id)}</td>
-                    <td style="max-width:340px"><span class="trunc" style="display:block">${A.esc(it.title)}</span></td>
-                    <td class="num"><strong>${A.fmtUsd(it.price, 2)}</strong></td>
-                    <td class="num">${A.fmtUsd(it.benchmark, 2)}</td>
-                    <td class="num ${(it.diff_pct || 0) > 5 ? 'neg' : (it.diff_pct || 0) < -3 ? 'pos' : ''}">${it.diff_pct != null ? (it.diff_pct > 0 ? '+' : '') + it.diff_pct.toFixed(1) + '%' : '—'}</td>
-                    <td><span class="pill ${pCls}">${A.esc(it.position)}</span></td>
-                  </tr>`;
-                }).join('')}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    `;
-
-    root.querySelectorAll('[data-fpos]').forEach(b => b.addEventListener('click', () => { ui.feedPos = b.dataset.fpos; renderFeed(root, state); }));
   }
 
   /* ---------- 07. 地区与天气分析（美国51州 × NOAA气温/HDD/CDD） ---------- */
